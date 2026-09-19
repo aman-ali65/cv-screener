@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% block title %}Analytics · CV Screener{% endblock %}
+{% block content %}
+<header class="analytics-header">
+  <div class="crumbs"><a href="{{ url_for('index') }}">Candidates</a><span>/</span>Analytics Dashboard</div>
+  <h1>Candidate Analytics &amp; Pipeline</h1>
+  <p>Real-time insights across screening decisions, score distribution, technical skills, graduation cohorts, and anomaly flags.</p>
+</header>
+
+<div id="analytics-empty" class="analytics-empty" hidden>
+  <h2>No Candidate Data Available Yet</h2>
+  <p>Upload CVs to populate pipeline metrics, score distributions, and anomaly analysis.</p>
+  <a class="btn btn-primary" href="{{ url_for('index') }}">Upload CVs</a>
+</div>
+
+<div id="analytics-content">
+  <!-- KPI Summary Cards -->
+  <section class="kpi-grid" aria-label="Key Performance Indicators">
+    <div class="kpi-card">
+      <span class="kpi-label">Total Screened</span>
+      <span class="kpi-value" id="kpi-total">-</span>
+      <span class="kpi-sub" id="kpi-total-sub">Candidates processed</span>
+    </div>
+    <div class="kpi-card kpi-go">
+      <span class="kpi-label">Shortlisted Rate</span>
+      <span class="kpi-value" id="kpi-shortlist">-</span>
+      <span class="kpi-sub">Ready for interview</span>
+    </div>
+    <div class="kpi-card kpi-hold">
+      <span class="kpi-label">Review Rate</span>
+      <span class="kpi-value" id="kpi-review">-</span>
+      <span class="kpi-sub">Flagged for human check</span>
+    </div>
+    <div class="kpi-card kpi-stop">
+      <span class="kpi-label">Rejected Rate</span>
+      <span class="kpi-value" id="kpi-reject">-</span>
+      <span class="kpi-sub">Did not meet criteria</span>
+    </div>
+    <div class="kpi-card kpi-warn">
+      <span class="kpi-label">High-Risk Anomalies</span>
+      <span class="kpi-value" id="kpi-anomaly">-</span>
+      <span class="kpi-sub">Requiring scrutiny</span>
+    </div>
+  </section>
+
+  <!-- Interactive Charts Grid -->
+  <div class="charts-grid">
+    <!-- Chart 1: Screening Pipeline Status -->
+    <section class="panel chart-panel">
+      <div class="panel-head">
+        <h2>Screening Pipeline Status</h2>
+        <span class="tiny muted">Decisions breakdown</span>
+      </div>
+      <div class="chart-container doughnut-wrap">
+        <canvas id="chart-pipeline"></canvas>
+      </div>
+    </section>
+
+    <!-- Chart 2: Score Distribution -->
+    <section class="panel chart-panel">
+      <div class="panel-head">
+        <h2>Score Distribution</h2>
+        <span class="tiny muted">Passion vs GitHub Match</span>
+      </div>
+      <div class="chart-container">
+        <canvas id="chart-scores"></canvas>
+      </div>
+    </section>
+
+    <!-- Chart 3: Top Skills Claimed -->
+    <section class="panel chart-panel">
+      <div class="panel-head">
+        <h2>Top Skills Claimed</h2>
+        <span class="tiny muted">Frequency in candidate CVs</span>
+      </div>
+      <div class="chart-container">
+        <canvas id="chart-skills"></canvas>
+      </div>
+    </section>
+
+    <!-- Chart 4: Graduation Cohorts & Standing -->
+    <section class="panel chart-panel">
+      <div class="panel-head">
+        <h2>Graduation Cohorts &amp; Standing</h2>
+        <span class="tiny muted">Class years &amp; senior candidates</span>
+      </div>
+      <div class="chart-container">
+        <canvas id="chart-cohorts"></canvas>
+      </div>
+    </section>
+
+    <!-- Chart 5: Anomaly Watchlist -->
+    <section class="panel chart-panel chart-panel-wide">
+      <div class="panel-head">
+        <h2>Anomaly Watchlist</h2>
+        <span class="tiny muted">Sparse projects, unbacked AI claims &amp; prompt injection alerts</span>
+      </div>
+      <div class="chart-container">
+        <canvas id="chart-anomalies"></canvas>
+      </div>
+      <div class="anomaly-summary-grid" id="anomaly-pills"></div>
+    </section>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="{{ url_for('static', filename='analytics.js') }}"></script>
+{% endblock %}

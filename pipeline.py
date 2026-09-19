@@ -112,7 +112,7 @@ def run(cid):
         return
 
     # 3. Plain-code cross-check (no AI)
-    heur = analyzer.cross_check(ex["text"], ex.get("cv_repo_links", []), gh, username, ex.get("name"), ex.get("email"))
+    heur = analyzer.cross_check(ex, ex.get("cv_repo_links", []), gh, username, ex.get("name"), ex.get("email"))
     if not db.get(cid):
         return
     db.update(cid, heuristics_json=json.dumps(heur))
@@ -123,7 +123,15 @@ def run(cid):
 
     # 4. LLM / Gemini evaluation
     try:
-        result = analyzer.analyze(ex["text"], gh, heur, username, db.get_setting("role_focus", ""))
+        result = analyzer.analyze(
+            ex["text"],
+            gh,
+            heur,
+            username,
+            db.get_setting("role_focus", ""),
+            education_tenure=ex.get("education_tenure"),
+            cv_project_count=ex.get("cv_project_count"),
+        )
     except (analyzer.ConfigError, analyzer.AnalysisError) as e:
         if not db.get(cid):
             return

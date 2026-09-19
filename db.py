@@ -426,3 +426,6 @@ def get_analytics_summary() -> dict:
         "github_match": github_match,
     }
 
+
+get_analytics = get_analytics_summary
+

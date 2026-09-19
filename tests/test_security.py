@@ -99,8 +99,8 @@ class TestSecurity(unittest.TestCase):
             import csv
             import io
             rows = list(csv.reader(io.StringIO(data)))
-            self.assertGreaterEqual(len(rows), 2)
-            cand_row = rows[1]
+            cand_row = next((r for r in rows if r and r[0] == str(cid)), None)
+            self.assertIsNotNone(cand_row)
             # notes is column index 13 (last column)
             notes_val = cand_row[13]
             self.assertNotIn("\r", notes_val)
