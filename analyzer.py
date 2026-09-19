@@ -33,7 +33,7 @@ CLAIMS = [
     ("Dart / Flutter", r"flutter|\bdart\b", {"Dart"}),
     ("Kotlin / Android", r"kotlin|android", {"Kotlin", "Java"}),
     ("Swift / iOS", r"\bswift\b|\bios\b", {"Swift", "Objective-C"}),
-    ("Go", r"\bgolang\b|\bgo\s+lang\b|\bgo\s+(?:developer|engineer|programmer|backend|architect|microservices?|services?|api)\b|\b(?:developer|engineer|programmer)\s+(?:in|with|using)\s+go\b|(?:\b(?:languages?|programming\s+languages?|tech\s+stack|core\s+skills?|technical\s+skills?|skills?|technologies)\b\s*[:\-][^.\n]{0,80}?\bgo\b)|\bgo\b(?=[,\s/|]+(?:python|rust|docker|java|c\+\+|c#|ruby|sql|git|linux|k8s|kubernetes|aws|typescript|javascript|c|php)\b)|(?:\b(?:python|rust|docker|java|c\+\+|c#|ruby|sql|git|linux|k8s|kubernetes|aws|typescript|javascript|c|php)\b[,\s/|]+)+\bgo\b|\bgo\s*/\s*(?:python|rust|docker|java|c\+\+|c#|ruby|sql|c)\b", {"Go"}),
+    ("Go", r"\bgolang\b|\bgo\s+lang\b|\bgo\s+(?:developer|engineer|programmer|backend|architect|microservices?|services?|api)\b|\b(?:developer|engineer|programmer|proficient|experienced|skilled|working)\s+(?:in|with|using)\s+go\b|(?:\b(?:languages?|programming\s+languages?|tech\s+stack|core\s+skills?|technical\s+skills?|skills?|technologies)\b\s*[:\-][^.\n]{0,80}?\bgo\b)|\bgo\b(?=[,\s/|]+(?:and\s+)?(?:python|rust|docker|java|c\+\+|c#|ruby|sql|git|linux|k8s|kubernetes|aws|typescript|javascript|c|php)\b)|(?:\b(?:python|rust|docker|java|c\+\+|c#|ruby|sql|git|linux|k8s|kubernetes|aws|typescript|javascript|c|php)\b[,\s/|]+)+(?:and\s+)?\bgo\b|\bgo\s*/\s*(?:python|rust|docker|java|c\+\+|c#|ruby|sql|c)\b", {"Go"}),
     ("Rust", r"\brust\b(?:\s+lang)?", {"Rust"}),
     ("Ruby", r"\bruby\b|\brails\b", {"Ruby"}),
     ("SQL / Databases", r"\bsql\b|postgres|mysql|sqlite|mongodb|redis", {"SQL", "PLpgSQL", "TSQL"}),
@@ -65,22 +65,24 @@ def _names_match(gh_name, cv_name):
 
     # If both names contain multiple tokens (first + last name),
     # do not match on a single common first name (e.g. 'John Smith' vs 'John Davis').
-    # Require matching surname or at least 2 common tokens.
+    # Allow matching if 2+ tokens match, or if 1 token matches and the other is an initial.
     if len(t_gh) >= 2 and len(t_cv) >= 2:
         if len(common) >= 2:
             return True
-        surname_gh = _surname(t_gh)
-        surname_cv = _surname(t_cv)
-        if surname_gh and surname_gh == surname_cv:
-            # Surnames match: ensure first names / initials do not contradict
-            other_gh = [t for t in t_gh if t != surname_gh and t not in _NAME_SUFFIXES]
-            other_cv = [t for t in t_cv if t != surname_cv and t not in _NAME_SUFFIXES]
-            if not other_gh or not other_cv:
+        if len(common) == 1:
+            rem_gh = [t for t in t_gh if t not in common and t not in _NAME_SUFFIXES]
+            rem_cv = [t for t in t_cv if t not in common and t not in _NAME_SUFFIXES]
+            if not rem_gh or not rem_cv:
                 return True
-            for g in other_gh:
-                for c in other_cv:
-                    if g == c or g.startswith(c) or c.startswith(g):
+            for g in rem_gh:
+                for c in rem_cv:
+                    if (len(g) == 1 and c.startswith(g)) or (len(c) == 1 and g.startswith(c)):
                         return True
+            return False
+        # If no common tokens, check if one is initials of the other (e.g. 'J. S.' vs 'John Smith')
+        if len(t_gh) == len(t_cv):
+            if all((len(g) == 1 and c.startswith(g)) or (len(c) == 1 and g.startswith(c)) for g, c in zip(t_gh, t_cv)):
+                return True
         return False
     return bool(common)
 
@@ -150,7 +152,7 @@ def cross_check(cv_text, cv_repo_links, gh, username, cv_name="", cv_email=""):
     return out
 
 
-SYSTEM = """You help a hiring lead screen internship and junior-developer candidates. You receive one candidate's CV text, evidence pulled from their GitHub profile through the GitHub API, and automatic consistency checks. Fill in the record_evaluation tool.
+SYSTEM = """You help a hiring lead screen internship and junior-developer candidates. You receive one candidate's CV text, evidence pulled from their GitHub profile through the GitHub API, and automatic consistency checks. Provide a structured evaluation matching the specified schema.
 
 Rules
 - Use only what appears in the CV text, GitHub data and automatic checks. Never invent employers, projects, skills or repositories. If something is unknown, say it is unknown.
@@ -170,58 +172,54 @@ CV vs GitHub match
 
 Also give three interview questions grounded in this candidate's real projects or gaps, and a suggested_status (shortlist / maybe / reject) with one sentence of reasoning. The suggestion is a hint only; a human decides. Keep every list item to one sentence."""
 
-STR_LIST = {"type": "array", "items": {"type": "string"}}
+STR_LIST_SCHEMA = {"type": "ARRAY", "items": {"type": "STRING"}}
 
-TOOL = {
-    "name": "record_evaluation",
-    "description": "Record the structured evaluation of one candidate.",
-    "input_schema": {
-        "type": "object",
-        "properties": {
-            "name": {"type": "string", "description": "Candidate's full name as written on the CV"},
-            "summary": {"type": "string", "description": "2-3 sentence factual overview based on the CV only"},
-            "education": {"type": "string"},
-            "experience": {"type": "string", "description": "Internships/jobs in one or two sentences, or 'None listed'"},
-            "skills": STR_LIST,
-            "top_projects": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "title": {"type": "string"},
-                        "what": {"type": "string", "description": "One sentence on what it is"},
-                        "github_verified": {"type": "string", "enum": ["yes", "no", "unknown"]},
-                    },
-                    "required": ["title", "what", "github_verified"],
-                },
-            },
-            "passion_score": {"type": "integer", "description": "0 to 10"},
-            "passion_confidence": {"type": "string", "enum": ["low", "medium", "high"]},
-            "passion_evidence": {"type": "string", "description": "2-3 sentences citing concrete repos/activity"},
-            "cv_github_match": {
-                "type": "object",
+EVALUATION_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "name": {"type": "STRING", "description": "Candidate's full name as written on the CV"},
+        "summary": {"type": "STRING", "description": "2-3 sentence factual overview based on the CV only"},
+        "education": {"type": "STRING"},
+        "experience": {"type": "STRING", "description": "Internships/jobs in one or two sentences, or 'None listed'"},
+        "skills": STR_LIST_SCHEMA,
+        "top_projects": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
                 "properties": {
-                    "verdict": {"type": "string", "enum": ["strong_match", "partial_match", "mismatch", "insufficient_data"]},
-                    "score": {"type": "integer", "description": "0 to 10"},
-                    "verified": STR_LIST,
-                    "unverified": STR_LIST,
-                    "contradictions": STR_LIST,
-                    "notes": {"type": "string"},
+                    "title": {"type": "STRING"},
+                    "what": {"type": "STRING", "description": "One sentence on what it is"},
+                    "github_verified": {"type": "STRING", "enum": ["yes", "no", "unknown"]},
                 },
-                "required": ["verdict", "score", "verified", "unverified", "contradictions", "notes"],
+                "required": ["title", "what", "github_verified"],
             },
-            "red_flags": STR_LIST,
-            "green_flags": STR_LIST,
-            "interview_questions": STR_LIST,
-            "suggested_status": {"type": "string", "enum": ["shortlist", "maybe", "reject"]},
-            "suggested_reason": {"type": "string"},
         },
-        "required": [
-            "name", "summary", "education", "experience", "skills", "top_projects", "passion_score",
-            "passion_confidence", "passion_evidence", "cv_github_match", "red_flags", "green_flags",
-            "interview_questions", "suggested_status", "suggested_reason",
-        ],
+        "passion_score": {"type": "INTEGER", "description": "0 to 10"},
+        "passion_confidence": {"type": "STRING", "enum": ["low", "medium", "high"]},
+        "passion_evidence": {"type": "STRING", "description": "2-3 sentences citing concrete repos/activity"},
+        "cv_github_match": {
+            "type": "OBJECT",
+            "properties": {
+                "verdict": {"type": "STRING", "enum": ["strong_match", "partial_match", "mismatch", "insufficient_data"]},
+                "score": {"type": "INTEGER", "description": "0 to 10"},
+                "verified": STR_LIST_SCHEMA,
+                "unverified": STR_LIST_SCHEMA,
+                "contradictions": STR_LIST_SCHEMA,
+                "notes": {"type": "STRING"},
+            },
+            "required": ["verdict", "score", "verified", "unverified", "contradictions", "notes"],
+        },
+        "red_flags": STR_LIST_SCHEMA,
+        "green_flags": STR_LIST_SCHEMA,
+        "interview_questions": STR_LIST_SCHEMA,
+        "suggested_status": {"type": "STRING", "enum": ["shortlist", "maybe", "reject"]},
+        "suggested_reason": {"type": "STRING"},
     },
+    "required": [
+        "name", "summary", "education", "experience", "skills", "top_projects", "passion_score",
+        "passion_confidence", "passion_evidence", "cv_github_match", "red_flags", "green_flags",
+        "interview_questions", "suggested_status", "suggested_reason",
+    ],
 }
 
 
@@ -251,10 +249,9 @@ def _escape_xml(s):
 
 
 def analyze(cv_text, gh, heuristics, username, role_focus=""):
-    key = os.getenv("ANTHROPIC_API_KEY")
+    key = os.getenv("GEMINI_API_KEY")
     if not key:
-        raise ConfigError("ANTHROPIC_API_KEY is not set. Add it to the .env file, restart, then use Retry failed.")
-    import anthropic
+        raise ConfigError("GEMINI_API_KEY is not set. Add it to the .env file, restart, then use Retry failed.")
 
     if not username:
         gh_block = "No GitHub link was found in this CV."
@@ -271,25 +268,44 @@ def analyze(cv_text, gh, heuristics, username, role_focus=""):
         f"<automatic_checks>\n{json.dumps(heuristics, ensure_ascii=False)}\n</automatic_checks>"
     )
 
-    client = anthropic.Anthropic(api_key=key)
     try:
-        resp = client.messages.create(
+        client = genai.Client(api_key=key)
+        resp = client.models.generate_content(
             model=MODEL,
-            max_tokens=3000,
-            system=SYSTEM,
-            tools=[TOOL],
-            tool_choice={"type": "tool", "name": "record_evaluation"},
-            messages=[{"role": "user", "content": user_msg}],
+            contents=user_msg,
+            config=types.GenerateContentConfig(
+                system_instruction=SYSTEM,
+                response_mime_type="application/json",
+                response_schema=EVALUATION_SCHEMA,
+            ),
         )
-    except anthropic.APIError as e:
-        raise AnalysisError(f"Claude API error: {e}") from e
+    except errors.APIError as e:
+        raise AnalysisError(f"Gemini API error: {e}") from e
+    except Exception as e:
+        raise AnalysisError(f"Gemini error: {e}") from e
 
-    result = next((b.input for b in resp.content if b.type == "tool_use"), None)
+    raw_text = getattr(resp, "text", None)
+    if not raw_text:
+        raise AnalysisError("Gemini did not return a structured evaluation. Try Re-analyze.")
+
+    clean_text = raw_text.strip()
+    if clean_text.startswith("```"):
+        clean_text = re.sub(r"^```(?:json)?\s*", "", clean_text)
+        clean_text = re.sub(r"\s*```$", "", clean_text)
+
+    try:
+        result = json.loads(clean_text)
+    except (json.JSONDecodeError, TypeError) as e:
+        raise AnalysisError(f"Gemini did not return valid JSON evaluation: {e}") from e
+
     if not isinstance(result, dict):
-        raise AnalysisError("Claude did not return a structured evaluation. Try Re-analyze.")
+        raise AnalysisError("Gemini did not return a structured evaluation dictionary. Try Re-analyze.")
 
     result["passion_score"] = _clamp(result.get("passion_score"))
     match = result.setdefault("cv_github_match", {})
+    if not isinstance(match, dict):
+        match = {}
+        result["cv_github_match"] = match
     match["score"] = _clamp(match.get("score"))
     match.setdefault("verdict", "insufficient_data")
     match.setdefault("notes", "")
