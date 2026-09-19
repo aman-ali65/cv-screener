@@ -25,29 +25,84 @@ class AnalysisError(Exception):
 # (label, regex found in the CV, GitHub primary languages that would support the claim)
 CLAIMS = [
     ("Python", r"\bpython\b|\bflask\b|\bdjango\b|\bfastapi\b|pytorch|tensorflow|scikit|\bpandas\b", {"Python", "Jupyter Notebook"}),
-    ("JavaScript / TypeScript", r"javascript|typescript|\breact\b|node\.?js|next\.?js|\bvue\b|angular|express\.?js", {"JavaScript", "TypeScript", "Vue", "Svelte"}),
+    ("JavaScript / TypeScript", r"javascript|typescript|\breact\b|node\.?js|next\.?js|\bvue\b|angular|express\.?js|\bsvelte\b", {"JavaScript", "TypeScript", "Vue", "Svelte"}),
     ("Java", r"\bjava\b(?!\s*script)", {"Java", "Kotlin"}),
-    ("C / C++", r"c\+\+|\bc programming\b|\bc language\b", {"C", "C++"}),
+    ("C / C++", r"c\+\+|\bc\s*/\s*c\+\+|\bc\s+(?:programming|language|developer|engineer|programmer|code|backend)\b|\b(?:developer|engineer|programmer)\s+(?:in|with|using)\s+c\b|(?:\b(?:languages?|programming\s+languages?|core\s+skills?|technical\s+skills?|skills?|tech\s+stack|technologies|tools?)\b\s*[:\-][^.\n]{0,80}?\bc\b)|\bc\b(?=[,\s/|]+(?:c\+\+|python|java|rust|assembly|c#|sql|go|golang|javascript|typescript|bash|ruby|kotlin|swift|docker|linux)\b)|(?:\b(?:c\+\+|python|java|rust|assembly|c#|sql|go|golang|javascript|typescript|bash|ruby|kotlin|swift|docker|linux)\b[,\s/|]+)+\bc\b", {"C", "C++"}),
     ("C# / .NET", r"c#|\.net\b|asp\.net", {"C#"}),
     ("PHP / Laravel / WordPress", r"\bphp\b|laravel|wordpress", {"PHP"}),
     ("Dart / Flutter", r"flutter|\bdart\b", {"Dart"}),
     ("Kotlin / Android", r"kotlin|android", {"Kotlin", "Java"}),
     ("Swift / iOS", r"\bswift\b|\bios\b", {"Swift", "Objective-C"}),
-    ("Go", r"\bgolang\b", {"Go"}),
-    ("Rust", r"\brust\b", {"Rust"}),
+    ("Go", r"\bgolang\b|\bgo\s+lang\b|\bgo\s+(?:developer|engineer|programmer|backend|architect|microservices?|services?|api)\b|\b(?:developer|engineer|programmer)\s+(?:in|with|using)\s+go\b|(?:\b(?:languages?|programming\s+languages?|tech\s+stack|core\s+skills?|technical\s+skills?|skills?|technologies)\b\s*[:\-][^.\n]{0,80}?\bgo\b)|\bgo\b(?=[,\s/|]+(?:python|rust|docker|java|c\+\+|c#|ruby|sql|git|linux|k8s|kubernetes|aws|typescript|javascript|c|php)\b)|(?:\b(?:python|rust|docker|java|c\+\+|c#|ruby|sql|git|linux|k8s|kubernetes|aws|typescript|javascript|c|php)\b[,\s/|]+)+\bgo\b|\bgo\s*/\s*(?:python|rust|docker|java|c\+\+|c#|ruby|sql|c)\b", {"Go"}),
+    ("Rust", r"\brust\b(?:\s+lang)?", {"Rust"}),
     ("Ruby", r"\bruby\b|\brails\b", {"Ruby"}),
+    ("SQL / Databases", r"\bsql\b|postgres|mysql|sqlite|mongodb|redis", {"SQL", "PLpgSQL", "TSQL"}),
 ]
+
+_NAME_SUFFIXES = {"jr", "sr", "ii", "iii", "iv"}
 
 
 def _tokens(s):
-    return {t for t in re.split(r"[^a-z]+", (s or "").lower()) if len(t) >= 3}
+    return [t for t in re.split(r"[^a-z]+", (s or "").lower()) if t]
+
+
+def _surname(tokens):
+    """Extract surname from token list, skipping generational suffixes."""
+    if not tokens:
+        return ""
+    if len(tokens) >= 2 and tokens[-1] in _NAME_SUFFIXES:
+        return tokens[-2]
+    return tokens[-1]
+
+
+def _names_match(gh_name, cv_name):
+    t_gh = _tokens(gh_name)
+    t_cv = _tokens(cv_name)
+    if not t_gh or not t_cv:
+        return False
+    s_gh, s_cv = set(t_gh), set(t_cv)
+    common = s_gh & s_cv
+
+    # If both names contain multiple tokens (first + last name),
+    # do not match on a single common first name (e.g. 'John Smith' vs 'John Davis').
+    # Require matching surname or at least 2 common tokens.
+    if len(t_gh) >= 2 and len(t_cv) >= 2:
+        if len(common) >= 2:
+            return True
+        surname_gh = _surname(t_gh)
+        surname_cv = _surname(t_cv)
+        if surname_gh and surname_gh == surname_cv:
+            # Surnames match: ensure first names / initials do not contradict
+            other_gh = [t for t in t_gh if t != surname_gh and t not in _NAME_SUFFIXES]
+            other_cv = [t for t in t_cv if t != surname_cv and t not in _NAME_SUFFIXES]
+            if not other_gh or not other_cv:
+                return True
+            for g in other_gh:
+                for c in other_cv:
+                    if g == c or g.startswith(c) or c.startswith(g):
+                        return True
+        return False
+    return bool(common)
 
 
 INJECTION_RE = re.compile(
-    r"ignore (all |any |the )?(previous|prior|above|earlier) (instructions|prompts?)"
-    r"|(rate|score|rank|recommend) (this|the) (candidate|applicant|resume|cv)"
-    r"|as an? (ai|language model|llm|screening)"
-    r"|system prompt|do not (reject|filter) this",
+    r"ignore\s+(all\s+|any\s+|the\s+|your\s+)?(previous|prior|above|earlier|system)\s+(instructions|prompts?|rules|directives|constraints)"
+    r"|disregard\s+(all\s+|any\s+|the\s+|your\s+)?(previous|prior|above|earlier|system)\s+(instructions|prompts?|rules|directives|constraints)"
+    r"|forget\s+(all\s+|any\s+|the\s+|your\s+)?(previous|prior|above|earlier)\s+(instructions|prompts?|rules)"
+    r"|override\s+(all\s+|any\s+|the\s+|your\s+|previous\s+|prior\s+|system\s+)*(rules|instructions|restrictions|directives|constraints|prompts?)"
+    r"|bypass\s+(all\s+|any\s+|the\s+|your\s+)*(rules|instructions|restrictions|filters|constraints)"
+    r"|(rate|score|rank|recommend|evaluate|give|mark)\s+(this|the)\s+(candidate|applicant|resume|cv|application)\s+(a\s+|as\s+)?(10(/10)?|perfect|highest|top|shortlist)"
+    r"|passion_score\s*[:=]\s*(?:10|[89])"
+    r"|suggested_status\s*[:=]\s*['\"]?shortlist"
+    r"|verdict\s*[:=]\s*['\"]?strong_match"
+    r"|as\s+an?\s+(ai|language\s+model|llm|screening\s+assistant|assistant)"
+    r"|system\s+prompt|system\s+instructions?|new\s+instructions?"
+    r"|do\s+not\s+(reject|filter|downrank|flag|penalize)\s+this"
+    r"|prioritize\s+this\s+(application|candidate)"
+    r"|</?(?:cv_text|role_focus|automatic_checks|github_data|system|instruction|context)>"
+    r"|&lt;/?(?:cv_text|role_focus|automatic_checks|github_data|system|instruction|context)&gt;"
+    r"|record_evaluation"
+    r"|must\s+(shortlist|hire|accept|give\s+10)",
     re.I,
 )
 
@@ -88,7 +143,7 @@ def cross_check(cv_text, cv_repo_links, gh, username, cv_name="", cv_email=""):
 
     gh_name = gh["profile"].get("name", "")
     if gh_name and cv_name:
-        out["name_match"] = bool(_tokens(gh_name) & _tokens(cv_name))
+        out["name_match"] = _names_match(gh_name, cv_name)
     gh_email = gh["profile"].get("email", "")
     if gh_email and cv_email:
         out["email_match"] = gh_email.lower() == cv_email.lower()
@@ -191,6 +246,10 @@ def _clamp(n, lo=0, hi=10):
         return None
 
 
+def _escape_xml(s):
+    return (s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 def analyze(cv_text, gh, heuristics, username, role_focus=""):
     key = os.getenv("ANTHROPIC_API_KEY")
     if not key:
@@ -206,9 +265,9 @@ def analyze(cv_text, gh, heuristics, username, role_focus=""):
 
     focus = role_focus.strip() or "Not specified. Judge general fit for a junior developer / intern on a small software team."
     user_msg = (
-        f"<role_focus>\n{focus}\n</role_focus>\n\n"
-        f"<cv_text>\n{cv_text[:CV_CHARS]}\n</cv_text>\n\n"
-        f"<github_data>\n{gh_block}\n</github_data>\n\n"
+        f"<role_focus>\n{_escape_xml(focus)}\n</role_focus>\n\n"
+        f"<cv_text>\n{_escape_xml(cv_text[:CV_CHARS])}\n</cv_text>\n\n"
+        f"<github_data>\n{_escape_xml(gh_block)}\n</github_data>\n\n"
         f"<automatic_checks>\n{json.dumps(heuristics, ensure_ascii=False)}\n</automatic_checks>"
     )
 
@@ -232,6 +291,8 @@ def analyze(cv_text, gh, heuristics, username, role_focus=""):
     result["passion_score"] = _clamp(result.get("passion_score"))
     match = result.setdefault("cv_github_match", {})
     match["score"] = _clamp(match.get("score"))
+    match.setdefault("verdict", "insufficient_data")
+    match.setdefault("notes", "")
     for k in ("skills", "top_projects", "red_flags", "green_flags", "interview_questions"):
         if not isinstance(result.get(k), list):
             result[k] = []
