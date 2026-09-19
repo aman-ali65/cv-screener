@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 
 from analyzer import (
     CV_CHARS,
+    EVALUATION_SCHEMA,
     GH_CHARS,
     TOOL,
     AnalysisError,
@@ -20,12 +21,12 @@ class TestGeminiAnalyzer(unittest.TestCase):
     # ----------------------------------------------------------------
     # 1. Analyzer Schema Definition
     # ----------------------------------------------------------------
-    def test_tool_schema_structure(self):
-        """Tool schema must be a valid function/tool definition named 'record_evaluation'."""
-        self.assertEqual(TOOL["name"], "record_evaluation")
-        self.assertIn("description", TOOL)
-        schema = TOOL["input_schema"]
-        self.assertEqual(schema["type"], "object")
+    def test_evaluation_schema_structure(self):
+        """EVALUATION_SCHEMA must define a valid Gemini structured JSON object schema."""
+        self.assertEqual(EVALUATION_SCHEMA["type"].upper(), "OBJECT")
+        self.assertIn("properties", EVALUATION_SCHEMA)
+        self.assertIn("required", EVALUATION_SCHEMA)
+        self.assertIs(TOOL, EVALUATION_SCHEMA)
 
         required_fields = {
             "name",
@@ -45,13 +46,13 @@ class TestGeminiAnalyzer(unittest.TestCase):
             "suggested_reason",
         }
         self.assertTrue(
-            required_fields.issubset(set(schema["required"])),
-            f"Missing required schema fields: {required_fields - set(schema['required'])}",
+            required_fields.issubset(set(EVALUATION_SCHEMA["required"])),
+            f"Missing required schema fields: {required_fields - set(EVALUATION_SCHEMA['required'])}",
         )
 
-    def test_tool_schema_enums_and_types(self):
+    def test_evaluation_schema_enums_and_types(self):
         """Schema properties must have correct types and allowed enum values."""
-        props = TOOL["input_schema"]["properties"]
+        props = EVALUATION_SCHEMA["properties"]
 
         # Enums
         self.assertEqual(props["passion_confidence"]["enum"], ["low", "medium", "high"])
@@ -59,7 +60,7 @@ class TestGeminiAnalyzer(unittest.TestCase):
 
         # cv_github_match sub-schema
         match_schema = props["cv_github_match"]
-        self.assertEqual(match_schema["type"], "object")
+        self.assertEqual(match_schema["type"].upper(), "OBJECT")
         self.assertEqual(
             match_schema["properties"]["verdict"]["enum"],
             ["strong_match", "partial_match", "mismatch", "insufficient_data"],
@@ -165,19 +166,18 @@ class TestGeminiAnalyzer(unittest.TestCase):
 
     @patch.dict(os.environ, {}, clear=True)
     def test_analyze_missing_api_key_raises_config_error(self):
-        """Missing API key should immediately raise ConfigError."""
+        """Missing GEMINI_API_KEY should immediately raise ConfigError."""
         with self.assertRaises(ConfigError):
             analyze("CV text", None, {}, None)
 
-    @patch.dict(os.environ, {"ANTHROPIC_API_KEY": "test-key", "GEMINI_API_KEY": "test-key"})
-    @patch("anthropic.Anthropic")
-    def test_analyze_response_parsing_and_defaults(self, mock_anthropic_class):
-        """analyze should parse structured response, clamp scores, and provide fallbacks."""
+    @patch.dict(os.environ, {"GEMINI_API_KEY": "test-gemini-key"})
+    @patch("google.genai.Client")
+    def test_analyze_gemini_response_parsing_and_defaults(self, mock_genai_client_class):
+        """analyze should parse structured response from Gemini, clamp scores, and provide fallbacks."""
         mock_client = MagicMock()
-        mock_anthropic_class.return_value = mock_client
+        mock_genai_client_class.return_value = mock_client
 
-        # Mock tool use response from LLM
-        tool_call_input = {
+        evaluation_data = {
             "name": "Jane Doe",
             "summary": "Experienced engineer.",
             "education": "BS CS",
@@ -203,13 +203,9 @@ class TestGeminiAnalyzer(unittest.TestCase):
             "suggested_reason": "Solid open source track record.",
         }
 
-        mock_tool_block = MagicMock()
-        mock_tool_block.type = "tool_use"
-        mock_tool_block.input = tool_call_input
-
         mock_resp = MagicMock()
-        mock_resp.content = [mock_tool_block]
-        mock_client.messages.create.return_value = mock_resp
+        mock_resp.text = json.dumps(evaluation_data)
+        mock_client.models.generate_content.return_value = mock_resp
 
         result = analyze(
             cv_text="Jane Doe CV",
@@ -228,16 +224,54 @@ class TestGeminiAnalyzer(unittest.TestCase):
         self.assertEqual(result["cv_github_match"]["notes"], "")
         self.assertEqual(result["red_flags"], [])
 
-    @patch.dict(os.environ, {"ANTHROPIC_API_KEY": "test-key", "GEMINI_API_KEY": "test-key"})
-    @patch("anthropic.Anthropic")
-    def test_analyze_invalid_response_raises_analysis_error(self, mock_anthropic_class):
-        """If LLM fails to return a structured tool call dict, raise AnalysisError."""
+    @patch.dict(os.environ, {"GEMINI_API_KEY": "test-gemini-key"})
+    @patch("google.genai.Client")
+    def test_analyze_gemini_markdown_codeblock_stripping(self, mock_genai_client_class):
+        """analyze should strip markdown code fences (```json ... ```) returned by Gemini."""
         mock_client = MagicMock()
-        mock_anthropic_class.return_value = mock_client
+        mock_genai_client_class.return_value = mock_client
+
+        evaluation_data = {
+            "name": "Bob Smith",
+            "summary": "Full stack engineer.",
+            "education": "BS SE",
+            "experience": "Dev at Startup",
+            "skills": ["TypeScript"],
+            "top_projects": [],
+            "passion_score": 8,
+            "passion_confidence": "medium",
+            "passion_evidence": "Active GitHub profile.",
+            "cv_github_match": {"verdict": "partial_match", "score": 7, "verified": [], "unverified": [], "contradictions": [], "notes": ""},
+            "red_flags": [],
+            "green_flags": [],
+            "interview_questions": [],
+            "suggested_status": "maybe",
+            "suggested_reason": "Promising projects.",
+        }
 
         mock_resp = MagicMock()
-        mock_resp.content = []  # No tool_use blocks
-        mock_client.messages.create.return_value = mock_resp
+        mock_resp.text = f"```json\n{json.dumps(evaluation_data)}\n```"
+        mock_client.models.generate_content.return_value = mock_resp
+
+        result = analyze(
+            cv_text="Bob Smith CV",
+            gh=None,
+            heuristics={},
+            username=None,
+        )
+        self.assertEqual(result["name"], "Bob Smith")
+        self.assertEqual(result["passion_score"], 8)
+
+    @patch.dict(os.environ, {"GEMINI_API_KEY": "test-gemini-key"})
+    @patch("google.genai.Client")
+    def test_analyze_invalid_response_raises_analysis_error(self, mock_genai_client_class):
+        """If Gemini fails to return valid JSON, raise AnalysisError."""
+        mock_client = MagicMock()
+        mock_genai_client_class.return_value = mock_client
+
+        mock_resp = MagicMock()
+        mock_resp.text = "NOT JSON CONTENT"
+        mock_client.models.generate_content.return_value = mock_resp
 
         with self.assertRaises(AnalysisError):
             analyze("CV text", None, {}, None)

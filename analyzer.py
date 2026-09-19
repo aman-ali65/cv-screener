@@ -2,14 +2,17 @@
 
 1. cross_check(): plain code, no AI. Compares what the CV claims (languages, repo links, name,
    email) with what GitHub actually shows. Cheap, repeatable, cannot hallucinate.
-2. analyze(): one Claude call that reads the CV + GitHub evidence and returns a structured record
+2. analyze(): one Gemini call that reads the CV + GitHub evidence and returns a structured record
    (summary, passion score, CV-vs-GitHub verdict, red flags, interview questions).
 """
 import json
 import os
 import re
 
-MODEL = os.getenv("CLAUDE_MODEL", "claude-sonnet-5")
+from google import genai
+from google.genai import errors, types
+
+MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 CV_CHARS = 12000
 GH_CHARS = 9000
 
@@ -221,6 +224,8 @@ EVALUATION_SCHEMA = {
         "interview_questions", "suggested_status", "suggested_reason",
     ],
 }
+
+TOOL = EVALUATION_SCHEMA
 
 
 def _github_for_prompt(gh):
