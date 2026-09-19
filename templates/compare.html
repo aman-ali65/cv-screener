@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% set VERDICT = {
+  'strong_match': 'Matches',
+  'partial_match': 'Partly matches',
+  'mismatch': "Doesn't match",
+  'insufficient_data': 'Too little to check',
+  'no_github': 'No GitHub link',
+  'not_found': 'GitHub not found'
+} %}
+{% block title %}Compare · CV Screener{% endblock %}
+{% block content %}
+<div class="crumbs"><a href="{{ url_for('index') }}">Candidates</a><span>/</span>Compare</div>
+
+{% if rows|length < 2 %}
+  <p class="empty">Pick two to four candidates on the Candidates page, then choose Compare.</p>
+{% else %}
+<div class="table-wrap">
+<table class="compare">
+  <thead>
+    <tr><th></th>{% for r in rows %}<th><a href="{{ url_for('candidate_page', cid=r.id) }}">{{ r.name }}</a>
+      <div class="tiny muted">{{ r.email or '' }}</div></th>{% endfor %}</tr>
+  </thead>
+  <tbody>
+    <tr><th>Decision</th>{% for r in rows %}<td><span class="badge badge-{{ {'shortlist':'go','maybe':'hold','reject':'stop'}.get(r.status, 'quiet') }}">{{ r.status|capitalize }}</span></td>{% endfor %}</tr>
+    <tr><th>Passion</th>{% for r in rows %}<td>{% if r.passion is not none %}<strong class="num">{{ r.passion }}</strong>/10 <span class="tiny muted">{{ r.confidence }} confidence</span>{% else %}–{% endif %}</td>{% endfor %}</tr>
+    <tr><th>CV vs GitHub</th>{% for r in rows %}<td>{{ VERDICT.get(r.verdict, '–') }}{% if r.match is not none %} <span class="tiny muted">{{ r.match }}/10</span>{% endif %}</td>{% endfor %}</tr>
+    <tr><th>Summary</th>{% for r in rows %}<td>{{ r.summary }}</td>{% endfor %}</tr>
+    <tr><th>Education</th>{% for r in rows %}<td>{{ r.analysis.education if r.analysis else '–' }}</td>{% endfor %}</tr>
+    <tr><th>Experience</th>{% for r in rows %}<td>{{ r.analysis.experience if r.analysis else '–' }}</td>{% endfor %}</tr>
+    <tr><th>Skills</th>{% for r in rows %}<td><div class="chips">{% if r.analysis %}{% for s in r.analysis.skills %}<span class="chip">{{ s }}</span>{% endfor %}{% endif %}</div></td>{% endfor %}</tr>
+    <tr><th>GitHub</th>{% for r in rows %}<td>{% if r.gh %}{{ r.gh.original_repos }} original repos<br><span class="muted">last push {{ r.gh.days_since_last_push }} days ago<br>active {{ r.gh.active_days_90d }} of 90 days</span>{% else %}<span class="muted">–</span>{% endif %}</td>{% endfor %}</tr>
+    <tr><th>Projects</th>{% for r in rows %}<td>{% if r.analysis %}<ul class="plain">{% for p in r.analysis.top_projects %}<li>{{ p.title }}{% if p.github_verified == 'yes' %} <span class="mark ok">✓</span>{% elif p.github_verified == 'no' %} <span class="mark bad">✗</span>{% endif %}</li>{% endfor %}</ul>{% endif %}</td>{% endfor %}</tr>
+    <tr><th>Good signs</th>{% for r in rows %}<td>{% if r.analysis %}<ul class="plain">{% for x in r.analysis.green_flags %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}</td>{% endfor %}</tr>
+    <tr><th>Watch for</th>{% for r in rows %}<td>{% if r.analysis %}<ul class="plain">{% for x in r.analysis.red_flags %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}</td>{% endfor %}</tr>
+    <tr><th>Your notes</th>{% for r in rows %}<td>{{ r.notes or '–' }}</td>{% endfor %}</tr>
+  </tbody>
+</table>
+</div>
+{% endif %}
+{% endblock %}

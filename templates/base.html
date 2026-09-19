@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}CV Screener{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar-in">
+      <a class="brand" href="{{ url_for('index') }}">CV Screener</a>
+      <nav>
+        <a href="{{ url_for('index') }}" class="{{ 'on' if request.endpoint == 'index' }}">Candidates</a>
+        <a href="{{ url_for('settings') }}" class="{{ 'on' if request.endpoint == 'settings' }}">Role &amp; setup</a>
+      </nav>
+      <div class="topbar-right">
+        {% if not has_anthropic_key %}<a class="chip chip-stop" href="{{ url_for('settings') }}">Anthropic key missing</a>{% endif %}
+        {% if not has_github_token %}<a class="chip chip-hold" href="{{ url_for('settings') }}">No GitHub token</a>{% endif %}
+      </div>
+    </div>
+  </header>
+  <main class="wrap">
+    {% block content %}{% endblock %}
+  </main>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

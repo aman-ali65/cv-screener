@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="intake" id="dropzone">
+  <div class="intake-text">
+    <h1>Candidates</h1>
+    <p id="intake-msg">Drop CVs here (PDF, DOCX or TXT). Each one is read, checked against its GitHub, and scored.</p>
+  </div>
+  <div class="intake-actions">
+    <label class="btn btn-primary" for="file-input">Add CVs</label>
+    <input id="file-input" type="file" multiple accept=".pdf,.docx,.txt" hidden>
+  </div>
+  <div class="progress" id="progress" hidden><span id="progress-bar"></span></div>
+</section>
+
+<section class="pool" aria-label="Pool overview">
+  <div class="pool-bar" id="pool-bar" aria-hidden="true"></div>
+  <div class="tabs" id="tabs" role="tablist"></div>
+</section>
+
+<section class="toolbar">
+  <input type="search" id="q" placeholder="Search name, skill, GitHub…" aria-label="Search candidates">
+  <select id="f-verdict" aria-label="Filter by CV vs GitHub result">
+    <option value="">Any GitHub check</option>
+    <option value="strong_match">Matches</option>
+    <option value="partial_match">Partly matches</option>
+    <option value="mismatch">Doesn't match</option>
+    <option value="insufficient_data">Too little to check</option>
+    <option value="no_github">No GitHub link</option>
+    <option value="not_found">GitHub not found</option>
+  </select>
+  <select id="f-passion" aria-label="Minimum passion score">
+    <option value="0">Any passion score</option>
+    <option value="4">Passion 4+</option>
+    <option value="6">Passion 6+</option>
+    <option value="8">Passion 8+</option>
+  </select>
+  <select id="sort" aria-label="Sort by">
+    <option value="passion">Sort: passion</option>
+    <option value="match">Sort: GitHub match</option>
+    <option value="name">Sort: name</option>
+    <option value="newest">Sort: newest</option>
+  </select>
+  <span class="spacer"></span>
+  <button class="btn" id="retry" hidden>Retry failed</button>
+  <a class="btn" id="export" href="{{ url_for('export_csv') }}">Export CSV</a>
+</section>
+
+<section class="bulkbar" id="bulkbar" hidden>
+  <strong id="bulk-count"></strong>
+  <button class="btn btn-go" data-bulk="shortlist">Shortlist</button>
+  <button class="btn btn-hold" data-bulk="maybe">Maybe</button>
+  <button class="btn btn-stop" data-bulk="reject">Reject</button>
+  <button class="btn" id="bulk-compare">Compare</button>
+</section>
+
+<div class="table-wrap">
+  <table class="grid" id="grid">
+    <thead>
+      <tr>
+        <th class="c-check"><input type="checkbox" id="check-all" aria-label="Select all shown"></th>
+        <th>Candidate</th>
+        <th class="c-summary">Summary</th>
+        <th class="c-num">Passion</th>
+        <th>CV vs GitHub</th>
+        <th>GitHub activity</th>
+        <th class="c-dec">Decision</th>
+      </tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <div class="empty" id="empty" hidden></div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='index.js') }}"></script>{% endblock %}

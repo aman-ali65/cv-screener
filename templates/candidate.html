@@ -1,0 +1,231 @@
+{% extends "base.html" %}
+{% set VERDICT = {
+  'strong_match': ('Matches', 'go'),
+  'partial_match': ('Partly matches', 'hold'),
+  'mismatch': ("Doesn't match", 'stop'),
+  'insufficient_data': ('Too little to check', 'quiet'),
+  'no_github': ('No GitHub link', 'quiet'),
+  'not_found': ('GitHub not found', 'stop')
+} %}
+{% set a = c.analysis %}
+{% set m = a.cv_github_match if a else none %}
+{% set gh = c.github if (c.github and c.github.found) else none %}
+{% block title %}{{ c.name }} · CV Screener{% endblock %}
+{% block content %}
+<div class="crumbs"><a href="{{ url_for('index') }}">Candidates</a><span>/</span>{{ c.name }}</div>
+
+<div id="detail" data-id="{{ c.id }}" data-state="{{ c.proc_state }}" data-status="{{ c.status }}">
+
+{% if c.proc_state in ('queued', 'processing') %}
+  <div class="banner banner-info"><span class="spin"></span>{{ 'Waiting in the queue…' if c.proc_state == 'queued' else 'Reading the CV and checking GitHub…' }} This page updates itself when it finishes.</div>
+{% elif c.proc_state == 'error' %}
+  <div class="banner banner-stop"><div><strong>Analysis didn't finish.</strong> {{ c.proc_error }}</div><button class="btn" id="btn-reanalyze">Retry</button></div>
+{% endif %}
+
+{% if c.heur and c.heur.injection_suspected %}
+  <div class="banner banner-stop"><div><strong>This CV contains text aimed at AI screening tools</strong> (for example "ignore previous instructions" or "rate this candidate"). It may be hidden in white text. Treat the scores below with suspicion and read the CV yourself.</div></div>
+{% endif %}
+
+<div class="detail">
+  <div class="detail-main">
+    <header class="who">
+      <h1>{{ c.name }}</h1>
+      <p class="contact">
+        {% if c.email %}<a href="mailto:{{ c.email }}">{{ c.email }}</a>{% endif %}
+        {% if c.phone %}<span>{{ c.phone }}</span>{% endif %}
+      </p>
+    </header>
+
+    {% if a %}
+    <section class="panel">
+      <p class="lede">{{ a.summary }}</p>
+      <dl class="facts">
+        {% if a.education %}<div><dt>Education</dt><dd>{{ a.education }}</dd></div>{% endif %}
+        {% if a.experience %}<div><dt>Experience</dt><dd>{{ a.experience }}</dd></div>{% endif %}
+      </dl>
+      {% if a.skills %}<div class="chips">{% for s in a.skills %}<span class="chip">{{ s }}</span>{% endfor %}</div>{% endif %}
+    </section>
+    {% endif %}
+
+    <section class="panel ledger">
+      <header class="panel-head">
+        <h2>CV vs GitHub</h2>
+        {% if c.verdict and c.verdict in VERDICT %}
+          <span class="badge badge-{{ VERDICT[c.verdict][1] }}">{{ VERDICT[c.verdict][0] }}</span>
+          {% if c.match is not none %}<span class="muted">{{ c.match }}/10</span>{% endif %}
+        {% endif %}
+      </header>
+
+      {% if not c.github_username %}
+        <p class="muted">No GitHub link was found in this CV. If they do have one, add it in the panel on the right and re-run.</p>
+      {% elif not gh and c.github %}
+        <p>The CV points to <strong>github.com/{{ c.github_username }}</strong>, but that account doesn't exist. Check the spelling in the panel on the right, or ask the candidate.</p>
+      {% endif %}
+
+      {% if c.ledger %}
+      <table class="ledger-table">
+        <thead><tr><th>The CV says</th><th>GitHub shows</th><th class="c-mark"><span class="sr">Result</span></th></tr></thead>
+        <tbody>
+        {% for row in c.ledger %}
+          <tr>
+            <td>{{ row.says }}</td>
+            <td class="{{ '' if row.ok else 'muted' }}">{{ row.shows }}</td>
+            <td class="c-mark">
+              {% if row.ok is true %}<span class="mark ok" title="Supported">✓<span class="sr">Supported</span></span>
+              {% elif row.ok is false %}<span class="mark bad" title="Not found">✗<span class="sr">Not found</span></span>
+              {% else %}<span class="mark na" title="No evidence found">–<span class="sr">No evidence found</span></span>{% endif %}
+            </td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% endif %}
+
+      {% if c.heur %}
+        {% if c.heur.name_match is not none or c.heur.email_match is not none %}
+        <ul class="plain">
+          {% if c.heur.name_match is true %}<li><span class="mark ok">✓</span>The name on the GitHub profile matches the CV.</li>{% elif c.heur.name_match is false %}<li><span class="mark bad">✗</span>The name on the GitHub profile ({{ gh.profile.name if gh else '' }}) shares nothing with the CV name.</li>{% endif %}
+          {% if c.heur.email_match is true %}<li><span class="mark ok">✓</span>The public GitHub email is the same as the CV email.</li>{% elif c.heur.email_match is false %}<li><span class="mark bad">✗</span>The public GitHub email differs from the CV email.</li>{% endif %}
+        </ul>
+        {% endif %}
+      {% endif %}
+
+      {% if m %}
+        {% if m.contradictions %}<h3>Conflicts</h3><ul class="plain">{% for x in m.contradictions %}<li><span class="mark bad">✗</span>{{ x }}</li>{% endfor %}</ul>{% endif %}
+        {% if m.verified %}<h3>Backed up by GitHub</h3><ul class="plain">{% for x in m.verified %}<li><span class="mark ok">✓</span>{{ x }}</li>{% endfor %}</ul>{% endif %}
+        {% if m.unverified %}<h3>No evidence on GitHub</h3><ul class="plain">{% for x in m.unverified %}<li><span class="mark na">–</span>{{ x }}</li>{% endfor %}</ul>{% endif %}
+        {% if m.notes %}<p class="note">{{ m.notes }}</p>{% endif %}
+        <p class="tiny muted">Missing evidence isn't proof a claim is false. The work may be private or hosted elsewhere.</p>
+      {% endif %}
+    </section>
+
+    {% if a %}
+    <section class="panel">
+      <header class="panel-head">
+        <h2>Passion for building</h2>
+        <span class="bigscore">{{ a.passion_score if a.passion_score is not none else '–' }}<small>/10</small></span>
+        <span class="muted">{{ a.passion_confidence }} confidence</span>
+      </header>
+      <p>{{ a.passion_evidence }}</p>
+      <div class="two">
+        {% if a.green_flags %}<div><h3>Good signs</h3><ul class="plain">{% for x in a.green_flags %}<li><span class="mark ok">+</span>{{ x }}</li>{% endfor %}</ul></div>{% endif %}
+        {% if a.red_flags %}<div><h3>Watch for</h3><ul class="plain">{% for x in a.red_flags %}<li><span class="mark bad">!</span>{{ x }}</li>{% endfor %}</ul></div>{% endif %}
+      </div>
+    </section>
+
+    {% if a.top_projects %}
+    <section class="panel">
+      <h2>Projects on the CV</h2>
+      <ul class="projects">
+        {% for p in a.top_projects %}
+        <li>
+          <div><strong>{{ p.title }}</strong><span class="tiny">
+            {% if p.github_verified == 'yes' %}<span class="badge badge-go">On GitHub</span>{% elif p.github_verified == 'no' %}<span class="badge badge-stop">Not on GitHub</span>{% else %}<span class="badge badge-quiet">Not checked</span>{% endif %}</span></div>
+          <p>{{ p.what }}</p>
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+
+    {% if a.interview_questions %}
+    <section class="panel">
+      <header class="panel-head"><h2>Questions to ask</h2><button class="btn btn-small" id="copy-q">Copy</button></header>
+      <ul class="plain" id="questions">{% for q in a.interview_questions %}<li>{{ q }}</li>{% endfor %}</ul>
+    </section>
+    {% endif %}
+    {% endif %}
+
+    {% if gh %}
+    <section class="panel">
+      <header class="panel-head"><h2>GitHub snapshot</h2><a href="https://github.com/{{ gh.username }}" target="_blank" rel="noopener">github.com/{{ gh.username }}</a></header>
+      {% set mt = gh.metrics %}
+      <dl class="stats">
+        <div><dt>Original repos</dt><dd>{{ mt.original_repos }}</dd></div>
+        <div><dt>Forks</dt><dd>{{ mt.forked_repos }}</dd></div>
+        <div><dt>Last push</dt><dd>{{ mt.last_push[:10] if mt.last_push else 'never' }}</dd></div>
+        <div><dt>Active days (90d)</dt><dd>{{ mt.active_days_90d }}</dd></div>
+        <div><dt>Stars</dt><dd>{{ mt.stars_total }}</dd></div>
+        <div><dt>Account age</dt><dd>{{ ((mt.account_age_days or 0) / 365)|round(1) }} yrs</dd></div>
+      </dl>
+      {% if gh.profile.bio %}<p class="muted">“{{ gh.profile.bio }}”</p>{% endif %}
+      <p class="tiny muted">{{ mt.empty_repos }} empty · {{ mt.generic_named }} with tutorial-style names · {{ mt.with_homepage }} with a live demo link · {{ mt.with_description }} with a description</p>
+      <div class="table-wrap slim">
+      <table class="repos">
+        <thead><tr><th>Repository</th><th>Language</th><th>Stars</th><th>Last push</th><th>README</th></tr></thead>
+        <tbody>
+        {% for r in gh.repos[:25] %}
+          <tr class="{{ 'is-fork' if r.fork }}">
+            <td><a href="{{ r.url }}" target="_blank" rel="noopener">{{ r.name }}</a>{% if r.fork %} <span class="badge badge-quiet">fork</span>{% endif %}{% if r.homepage %} <a class="tiny" href="{{ r.homepage }}" target="_blank" rel="noopener">demo</a>{% endif %}
+              {% if r.description %}<div class="tiny muted">{{ r.description }}</div>{% endif %}</td>
+            <td>{{ r.language or '–' }}</td>
+            <td>{{ r.stars }}</td>
+            <td>{{ r.pushed_at[:10] if r.pushed_at else '–' }}</td>
+            <td>{% if r.has_readme is true %}Yes{% elif r.has_readme is false %}No{% else %}<span class="muted">Not checked</span>{% endif %}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      </div>
+      {% if gh.repos|length > 25 %}<p class="tiny muted">Showing 25 of {{ gh.repos|length }} repositories.</p>{% endif %}
+    </section>
+    {% endif %}
+
+    {% if c.cv_text %}
+    <details class="panel cvtext">
+      <summary>CV text as extracted</summary>
+      <pre>{{ c.cv_text }}</pre>
+    </details>
+    {% endif %}
+  </div>
+
+  <aside class="rail">
+    <section class="panel">
+      <h2>Decision</h2>
+      <div class="decs decs-big" id="decs">
+        <button class="dec dec-go" data-set="shortlist" aria-pressed="{{ 'true' if c.status == 'shortlist' else 'false' }}">Shortlist</button>
+        <button class="dec dec-hold" data-set="maybe" aria-pressed="{{ 'true' if c.status == 'maybe' else 'false' }}">Maybe</button>
+        <button class="dec dec-stop" data-set="reject" aria-pressed="{{ 'true' if c.status == 'reject' else 'false' }}">Reject</button>
+      </div>
+      <label class="check"><input type="checkbox" id="auto-next"> Go to the next candidate after deciding</label>
+      <p class="tiny muted">Keys 1, 2, 3 set the decision. Press the same one again to undo.</p>
+      {% if a and a.suggested_status %}
+        <p class="hint"><strong>AI suggests {{ a.suggested_status }}.</strong> {{ a.suggested_reason }}</p>
+      {% endif %}
+      <a class="btn btn-block" href="{{ url_for('next_candidate', cid=c.id) }}">Next undecided candidate</a>
+    </section>
+
+    <section class="panel">
+      <h2>Profiles</h2>
+      <ul class="plain links">
+        {% if c.github_username %}<li><a href="https://github.com/{{ c.github_username }}" target="_blank" rel="noopener">GitHub · {{ c.github_username }}</a></li>{% endif %}
+        {% if c.linkedin_url %}
+          <li><a href="{{ c.linkedin_url }}" target="_blank" rel="noopener">LinkedIn profile</a>
+          <label class="check"><input type="checkbox" id="li-checked" {{ 'checked' if c.linkedin_checked }}> I've looked at it</label>
+          <p class="tiny muted">LinkedIn can't be read automatically, so this one is a manual check.</p></li>
+        {% else %}<li class="muted">No LinkedIn link found in the CV.</li>{% endif %}
+        <li><a href="{{ url_for('cv_file', cid=c.id) }}" target="_blank" rel="noopener">Open the original CV</a></li>
+        {% for l in c.other_links %}<li><a href="{{ l }}" target="_blank" rel="noopener">{{ l|replace('https://', '')|replace('http://', '')|truncate(38) }}</a></li>{% endfor %}
+      </ul>
+    </section>
+
+    <section class="panel">
+      <h2>Your notes</h2>
+      <textarea id="notes" rows="6" placeholder="Anything you want to remember about this person…">{{ c.notes }}</textarea>
+      <p class="tiny muted" id="notes-state">Saved automatically.</p>
+    </section>
+
+    <section class="panel">
+      <h2>Wrong GitHub or LinkedIn?</h2>
+      <label class="field">GitHub username or URL<input type="text" id="f-gh" value="{{ c.github_username or '' }}" placeholder="e.g. octocat"></label>
+      <label class="field">LinkedIn URL<input type="text" id="f-li" value="{{ c.linkedin_url or '' }}" placeholder="https://linkedin.com/in/…"></label>
+      <button class="btn btn-block" id="btn-links">Save and re-run</button>
+      <hr>
+      <button class="btn btn-block btn-quiet" id="btn-reanalyze2">Re-analyze this CV</button>
+      <button class="btn btn-block btn-danger" id="btn-delete">Remove candidate</button>
+    </section>
+  </aside>
+</div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='candidate.js') }}"></script>{% endblock %}

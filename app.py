@@ -1,0 +1,367 @@
+import csv
+import hashlib
+import io
+import os
+import queue
+import threading
+import uuid
+
+from dotenv import load_dotenv
+
+load_dotenv()
+
+from flask import Flask, Response, abort, jsonify, redirect, render_template, request, send_from_directory, url_for  # noqa: E402
+
+import analyzer  # noqa: E402
+import db  # noqa: E402
+import github_client  # noqa: E402
+import pipeline  # noqa: E402
+
+app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 300 * 1024 * 1024
+
+ALLOWED_EXT = {".pdf", ".docx", ".txt"}
+STATUSES = ("new", "shortlist", "maybe", "reject")
+
+# ---------------------------------------------------------------- background worker
+work_q = queue.Queue()
+_pending = set()
+_lock = threading.Lock()
+_booted = False
+
+
+def enqueue(cid):
+    with _lock:
+        if cid in _pending:
+            return
+        _pending.add(cid)
+    db.update(cid, proc_state="queued", proc_error=None)
+    work_q.put(cid)
+
+
+def _worker():
+    while True:
+        cid = work_q.get()
+        try:
+            pipeline.run(cid)
+        except (github_client.GitHubError, analyzer.ConfigError, analyzer.AnalysisError) as e:
+            db.update(cid, proc_state="error", proc_error=str(e)[:500])
+        except Exception as e:  # never let one bad CV kill the worker
+            db.update(cid, proc_state="error", proc_error=f"Unexpected error: {e}"[:500])
+        finally:
+            with _lock:
+                _pending.discard(cid)
+            work_q.task_done()
+
+
+def boot():
+    global _booted
+    if _booted:
+        return
+    _booted = True
+    db.init()
+    threading.Thread(target=_worker, daemon=True).start()
+    for cid in db.ids_in_states(("queued", "processing")):  # resume after a restart
+        enqueue(cid)
+
+
+# ---------------------------------------------------------------- view helpers
+def _light(c):
+    gh = db.loads(c["github_json"])
+    an = db.loads(c["analysis_json"]) or {}
+    gh_small = None
+    if gh and gh.get("found"):
+        m = gh["metrics"]
+        gh_small = {
+            "original_repos": m["original_repos"],
+            "days_since_last_push": m["days_since_last_push"],
+            "active_days_90d": m["active_days_90d"],
+            "stars": m["stars_total"],
+            "langs": list(m["languages"])[:3],
+        }
+    return {
+        "id": c["id"],
+        "name": c["name"] or c["filename"],
+        "filename": c["filename"],
+        "email": c["email"],
+        "github_username": c["github_username"],
+        "linkedin_url": c["linkedin_url"],
+        "linkedin_checked": bool(c["linkedin_checked"]),
+        "summary": c["summary"] or "",
+        "passion": c["passion_score"],
+        "confidence": an.get("passion_confidence"),
+        "match": c["match_score"],
+        "verdict": c["match_verdict"],
+        "status": c["status"],
+        "suggested": an.get("suggested_status"),
+        "proc_state": c["proc_state"],
+        "proc_error": c["proc_error"],
+        "skills": (an.get("skills") or [])[:5],
+        "red_flags": len(an.get("red_flags") or []),
+        "gh": gh_small,
+        "has_notes": bool((c["notes"] or "").strip()),
+    }
+
+
+def _ledger(heur, gh):
+    """Side-by-side rows: what the CV claims vs what GitHub shows. Plain code, no AI."""
+    rows = []
+    if not heur or not heur.get("profile_found") or not gh or not gh.get("found"):
+        return rows
+    support = {label: sup for label, _, sup in analyzer.CLAIMS}
+    originals = [r for r in gh["repos"] if not r["fork"]]
+    for label in heur.get("claimed_languages", []):
+        wanted = support.get(label, set())
+        n = sum(1 for r in originals if r["language"] in wanted)
+        langs = ", ".join(sorted(wanted & set(gh["metrics"]["languages"])))
+        rows.append({
+            "says": f"Skill: {label}",
+            "shows": f"{n} original repo{'s' if n != 1 else ''} mainly in {langs}" if n else "No original repo in this language",
+            "ok": True if n > 0 else None,
+        })
+    by_name = {r["name"].lower(): r for r in gh["repos"]}
+    for link in heur.get("repo_links", []):
+        says = f"Project link: {link['owner']}/{link['repo']}"
+        if link["status"] == "found":
+            r = by_name.get(link["repo"].lower())
+            when = f" · last push {r['pushed_at'][:10]}" if r and r.get("pushed_at") else ""
+            rows.append({"says": says, "shows": f"Repository exists{when}", "ok": True})
+        elif link["status"] == "not_found":
+            rows.append({"says": says, "shows": "Not among public repos (private, renamed or deleted?)", "ok": False})
+        else:
+            rows.append({"says": says, "shows": f"Owned by {link['owner']}, not this account", "ok": None})
+    return rows
+
+
+def _detail(c):
+    gh = db.loads(c["github_json"])
+    heur = db.loads(c["heuristics_json"])
+    return {
+        **_light(c),
+        "ledger": _ledger(heur, gh),
+        "phone": c["phone"],
+        "notes": c["notes"] or "",
+        "analysis": db.loads(c["analysis_json"]),
+        "github": gh,
+        "heur": heur,
+        "other_links": db.loads(c["links_json"], []),
+        "cv_repo_links": db.loads(c["cv_repo_links_json"], []),
+        "cv_text": c["cv_text"] or "",
+        "is_pdf": c["stored_name"].lower().endswith(".pdf"),
+        "github_manual": bool(c["github_manual"]),
+    }
+
+
+def _sorted_ready():
+    rows = [c for c in db.all_candidates() if c["proc_state"] == "done"]
+    rows.sort(key=lambda c: (-(c["passion_score"] or 0), -(c["match_score"] or 0), c["id"]))
+    return rows
+
+
+@app.context_processor
+def inject_globals():
+    return {
+        "has_anthropic_key": bool(os.getenv("ANTHROPIC_API_KEY")),
+        "has_github_token": bool(os.getenv("GITHUB_TOKEN")),
+        "model_name": analyzer.MODEL,
+    }
+
+
+# ---------------------------------------------------------------- pages
+@app.get("/")
+def index():
+    return render_template("index.html")
+
+
+@app.get("/candidate/<int:cid>")
+def candidate_page(cid):
+    c = db.get(cid)
+    if not c:
+        abort(404)
+    return render_template("candidate.html", c=_detail(c))
+
+
+@app.get("/next/<int:cid>")
+def next_candidate(cid):
+    """Next undecided, fully analysed candidate (best passion score first)."""
+    for c in _sorted_ready():
+        if c["status"] == "new" and c["id"] != cid:
+            return redirect(url_for("candidate_page", cid=c["id"]))
+    return redirect(url_for("index", done=1))
+
+
+@app.get("/compare")
+def compare():
+    ids = [int(x) for x in request.args.get("ids", "").split(",") if x.strip().isdigit()][:4]
+    rows = [_detail(c) for c in (db.get(i) for i in ids) if c]
+    return render_template("compare.html", rows=rows)
+
+
+@app.route("/settings", methods=["GET", "POST"])
+def settings():
+    saved = False
+    if request.method == "POST":
+        db.set_setting("role_focus", request.form.get("role_focus", "").strip())
+        saved = True
+    return render_template("settings.html", role_focus=db.get_setting("role_focus", ""), saved=saved)
+
+
+@app.get("/cv/<int:cid>")
+def cv_file(cid):
+    c = db.get(cid)
+    if not c:
+        abort(404)
+    return send_from_directory(db.CV_DIR, c["stored_name"], download_name=c["filename"],
+                               as_attachment=not c["stored_name"].lower().endswith(".pdf"))
+
+
+@app.get("/export.csv")
+def export_csv():
+    wanted = request.args.get("status")
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["id", "name", "email", "phone", "status", "passion", "match", "match_verdict", "github", "linkedin",
+                "summary", "skills", "red_flags", "notes"])
+    for c in db.all_candidates():
+        if wanted and c["status"] != wanted:
+            continue
+        an = db.loads(c["analysis_json"]) or {}
+        w.writerow([
+            c["id"], c["name"], c["email"], c["phone"], c["status"], c["passion_score"], c["match_score"],
+            c["match_verdict"],
+            f"https://github.com/{c['github_username']}" if c["github_username"] else "",
+            c["linkedin_url"] or "", c["summary"] or "", "; ".join(an.get("skills") or []),
+            "; ".join(an.get("red_flags") or []), (c["notes"] or "").replace("\n", " "),
+        ])
+    name = f"candidates_{wanted or 'all'}.csv"
+    return Response(buf.getvalue(), mimetype="text/csv", headers={"Content-Disposition": f"attachment; filename={name}"})
+
+
+# ---------------------------------------------------------------- JSON API
+@app.get("/api/candidates")
+def api_candidates():
+    rows = [_light(c) for c in db.all_candidates()]
+    pending = sum(1 for r in rows if r["proc_state"] in ("queued", "processing"))
+    return jsonify({"candidates": rows, "pending": pending})
+
+
+@app.post("/api/upload")
+def api_upload():
+    added, duplicates, rejected = 0, [], []
+    for f in request.files.getlist("files"):
+        name = f.filename or "file"
+        ext = os.path.splitext(name)[1].lower()
+        if ext not in ALLOWED_EXT:
+            rejected.append(name)
+            continue
+        data = f.read()
+        stored = f"{uuid.uuid4().hex}{ext}"
+        path = os.path.join(db.CV_DIR, stored)
+        with open(path, "wb") as out:
+            out.write(data)
+        cid = db.add_candidate(name, stored, hashlib.sha256(data).hexdigest())
+        if cid is None:
+            os.remove(path)
+            duplicates.append(name)
+            continue
+        enqueue(cid)
+        added += 1
+    return jsonify({"added": added, "duplicates": duplicates, "rejected": rejected})
+
+
+def _candidate_or_404(cid):
+    c = db.get(cid)
+    if not c:
+        abort(404)
+    return c
+
+
+@app.post("/api/candidate/<int:cid>/status")
+def api_status(cid):
+    _candidate_or_404(cid)
+    status = (request.get_json(silent=True) or {}).get("status")
+    if status not in STATUSES:
+        abort(400)
+    db.update(cid, status=status)
+    return jsonify({"ok": True})
+
+
+@app.post("/api/bulk_status")
+def api_bulk_status():
+    data = request.get_json(silent=True) or {}
+    if data.get("status") not in STATUSES:
+        abort(400)
+    for cid in data.get("ids", []):
+        if isinstance(cid, int) and db.get(cid):
+            db.update(cid, status=data["status"])
+    return jsonify({"ok": True})
+
+
+@app.post("/api/candidate/<int:cid>/notes")
+def api_notes(cid):
+    _candidate_or_404(cid)
+    data = request.get_json(silent=True) or {}
+    fields = {}
+    if "notes" in data:
+        fields["notes"] = str(data["notes"])[:5000]
+    if "linkedin_checked" in data:
+        fields["linkedin_checked"] = 1 if data["linkedin_checked"] else 0
+    db.update(cid, **fields)
+    return jsonify({"ok": True})
+
+
+@app.post("/api/candidate/<int:cid>/links")
+def api_links(cid):
+    """Fix a wrong or missing GitHub username by hand, then re-run the analysis."""
+    _candidate_or_404(cid)
+    data = request.get_json(silent=True) or {}
+    username = (data.get("github_username") or "").strip().lstrip("@")
+    username = username.split("github.com/")[-1].split("/")[0]
+    fields = {"github_username": username or None, "github_manual": 1 if username else 0}
+    if "linkedin_url" in data:
+        fields["linkedin_url"] = (data["linkedin_url"] or "").strip() or None
+    db.update(cid, **fields)
+    enqueue(cid)
+    return jsonify({"ok": True})
+
+
+@app.post("/api/candidate/<int:cid>/reanalyze")
+def api_reanalyze(cid):
+    _candidate_or_404(cid)
+    enqueue(cid)
+    return jsonify({"ok": True})
+
+
+@app.post("/api/candidate/<int:cid>/delete")
+def api_delete(cid):
+    c = _candidate_or_404(cid)
+    db.delete(cid)
+    try:
+        os.remove(os.path.join(db.CV_DIR, c["stored_name"]))
+    except OSError:
+        pass
+    return jsonify({"ok": True})
+
+
+@app.post("/api/retry_failed")
+def api_retry_failed():
+    ids = db.ids_in_states(("error",))
+    for cid in ids:
+        enqueue(cid)
+    return jsonify({"requeued": len(ids)})
+
+
+@app.post("/api/reanalyze_all")
+def api_reanalyze_all():
+    ids = [c["id"] for c in db.all_candidates()]
+    for cid in ids:
+        enqueue(cid)
+    return jsonify({"requeued": len(ids)})
+
+
+boot()
+
+if __name__ == "__main__":
+    port = int(os.getenv("PORT", "5000"))
+    print(f"\n  CV Screener running at http://127.0.0.1:{port}\n")
+    app.run(host="127.0.0.1", port=port, debug=False, use_reloader=False, threaded=True)
