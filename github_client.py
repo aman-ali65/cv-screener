@@ -44,6 +44,10 @@ def _session():
         "User-Agent": "cv-screener",
     })
     token = os.getenv("GITHUB_TOKEN")
+    if not token:
+        from dotenv import load_dotenv
+        load_dotenv(override=True)
+        token = os.getenv("GITHUB_TOKEN")
     if token:
         s.headers["Authorization"] = f"Bearer {token.strip()}"
 

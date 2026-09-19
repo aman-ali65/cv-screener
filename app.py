@@ -162,6 +162,7 @@ def _sorted_ready():
 
 @app.context_processor
 def inject_globals():
+    load_dotenv(override=True)
     return {
         "has_gemini_key": bool(os.getenv("GEMINI_API_KEY")),
         "has_github_token": bool(os.getenv("GITHUB_TOKEN")),
