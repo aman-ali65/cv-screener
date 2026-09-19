@@ -1,8 +1,10 @@
+import collections
 import csv
 import hashlib
 import io
 import os
 import queue
+import re
 import threading
 import uuid
 
@@ -209,6 +211,11 @@ def settings():
     return render_template("settings.html", role_focus=db.get_setting("role_focus", ""), saved=saved)
 
 
+@app.get("/analytics")
+def analytics():
+    return render_template("analytics.html")
+
+
 FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 
@@ -296,6 +303,15 @@ def api_candidates():
     rows = [_light(c) for c in db.all_candidates()]
     pending = sum(1 for r in rows if r["proc_state"] in ("queued", "processing"))
     return jsonify({"candidates": rows, "pending": pending})
+
+
+@app.get("/api/analytics")
+def api_analytics():
+    try:
+        summary = db.get_analytics_summary()
+        return jsonify(summary)
+    except Exception as e:
+        return jsonify({"error": f"Failed to compute analytics: {e}"}), 500
 
 
 @app.post("/api/upload")
