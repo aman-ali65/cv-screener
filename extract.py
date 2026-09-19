@@ -299,17 +299,7 @@ def extract_education_tenure(text: str) -> dict:
     else:
         edu_text = text
 
-    YEAR_RANGE = re.compile(r"\b(19\d{2}|20\d{2})\s*(?:[-–—/]|to)\s*(19\d{2}|20\d{2})\b")
-    YEAR_ONGOING = re.compile(r"\b(19\d{2}|20\d{2})\s*(?:[-–—/]|to)\s*(?:Present|Current|Ongoing|Now)\b", re.I)
-    GRAD_EXP = re.compile(
-        r"(?:expected\s*(?:graduation|graduating|date|completion)?|graduation\s*(?:date)?|class\s+of|anticipated\s*(?:graduation|completion)?|graduating)\s*[:\-\s]*\s*(?:in\s*)?(?:[A-Za-z]+\s+)?(202[0-9])",
-        re.I,
-    )
-
-    lines = [l.strip() for l in edu_text.splitlines() if l.strip()]
-    if not lines:
-        return default_res
-
+def _parse_edu_lines(lines, YEAR_RANGE, YEAR_ONGOING, GRAD_EXP):
     candidates = []
     for i in range(len(lines)):
         chunk_lines = lines[max(0, i - 1):min(len(lines), i + 3)]
@@ -384,6 +374,58 @@ def extract_education_tenure(text: str) -> dict:
                 "deg_prio": deg_prio,
                 "raw_text": raw_text or lines[i],
             })
+    return candidates
+
+
+def extract_education_tenure(text: str) -> dict:
+    """Extract academic tenure details from CV text.
+
+    Returns dict with start_year, grad_year, tenure_years, is_current_student,
+    degree_level ("bachelor", "master", "phd", or None), and raw_degree_text.
+    """
+    default_res = {
+        "start_year": None,
+        "grad_year": None,
+        "tenure_years": None,
+        "is_current_student": False,
+        "degree_level": None,
+        "raw_degree_text": None,
+    }
+    if not text:
+        return default_res
+
+    edu_match = re.search(
+        r"(?im)^\s*(?:###?\s*|\d+[\.\)]\s*)?(?:education|academic\s+background|academics|qualifications)\b[^\n]*",
+        text,
+    )
+    if edu_match:
+        sub = text[edu_match.start():]
+        sec_match = re.search(
+            r"(?im)\n\s*(?:###?\s*|\d+[\.\)]\s*)?(?:experience|work\s+experience|employment|projects|skills|technical\s+skills|certifications|awards|publications|leadership|interests|languages|references|contact)\b[^\n]*",
+            sub[1:],
+        )
+        edu_text = sub[1:sec_match.start() + 1] if sec_match else sub
+    else:
+        edu_text = text
+
+    YEAR_RANGE = re.compile(r"\b(19\d{2}|20\d{2})\s*(?:[-–—/~\u2010-\u2015\ufffd]|to|[^\w\s\d])\s*(19\d{2}|20\d{2})\b")
+    YEAR_ONGOING = re.compile(r"\b(19\d{2}|20\d{2})\s*(?:[-–—/~\u2010-\u2015\ufffd]|to|[^\w\s\d])\s*(?:Present|Current|Ongoing|Now)\b", re.I)
+    GRAD_EXP = re.compile(
+        r"(?:expected\s*(?:graduation|graduating|date|completion)?|graduation\s*(?:date)?|class\s+of|anticipated\s*(?:graduation|completion)?|graduating)\s*[:\-\s]*\s*(?:in\s*)?(?:[A-Za-z]+\s+)?(202[0-9])",
+        re.I,
+    )
+
+    lines = [l.strip() for l in edu_text.splitlines() if l.strip()]
+    candidates = _parse_edu_lines(lines, YEAR_RANGE, YEAR_ONGOING, GRAD_EXP) if lines else []
+
+    # If section parsing produced no university degree, fall back to parsing full document text
+    has_university_deg = any(c.get("deg_level") in ("bachelor", "master", "phd") for c in candidates)
+    if not candidates or (not has_university_deg and edu_match):
+        full_lines = [l.strip() for l in text.splitlines() if l.strip()]
+        full_candidates = _parse_edu_lines(full_lines, YEAR_RANGE, YEAR_ONGOING, GRAD_EXP)
+        if full_candidates:
+            if any(c.get("deg_level") in ("bachelor", "master", "phd") for c in full_candidates) or not candidates:
+                candidates = full_candidates
 
     if not candidates:
         return default_res
@@ -440,17 +482,21 @@ def extract_education_tenure(text: str) -> dict:
     }
 
 
-def estimate_cv_project_count(text: str) -> int:
+def estimate_cv_project_count(text: str, cv_repo_links: list = None) -> int:
     """Detect project section markers and estimate total distinct projects listed on CV."""
+    repo_count = len(cv_repo_links) if isinstance(cv_repo_links, list) else 0
     if not text:
-        return 0
+        return repo_count
+
+    # Count repo link phrases in text (e.g. 'github repo', 'github.com/')
+    explicit_repo_mentions = len(re.findall(r"(?i)\bgithub(?:\.com/|\s+repo)\b", text))
 
     proj_header_re = re.compile(
-        r"(?im)^\s*(?:###?\s*|\d+[\.\)]\s*)?(?:projects|academic\s+projects|personal\s+projects|key\s+projects|selected\s+projects|technical\s+projects|featured\s+projects)\b[^\n]*"
+        r"(?im)^\s*(?:###?\s*|\d+[\.\)]\s*)?(?:(?:key|academic|personal|selected|technical|featured|final\s+year)?\s*projects?|project\s+experience)\b[^\n]*"
     )
     m = proj_header_re.search(text)
     if not m:
-        return 0
+        return max(repo_count, explicit_repo_mentions)
 
     sub = text[m.end():]
     next_sec_re = re.compile(
@@ -460,22 +506,22 @@ def estimate_cv_project_count(text: str) -> int:
     proj_text = sub[:m_next.start()] if m_next else sub
     lines = [l.strip() for l in proj_text.splitlines() if l.strip()]
     if not lines:
-        return 0
+        return max(repo_count, explicit_repo_mentions, 1 if m else 0)
 
     # 1. Bold project titles
     bold_projects = [l for l in lines if re.match(r"^\s*[\u2022\*\-\u25aa\u25cf]?\s*\*\*([^*]{3,60})\*\*", l)]
     if bold_projects:
-        return len(bold_projects)
+        return max(len(bold_projects), repo_count)
 
     # 2. Numbered items
     numbered = [l for l in lines if re.match(r"^\s*\d+[\.\)]\s+([A-Za-z0-9][^\n]{3,60})", l)]
     if numbered:
-        return len(numbered)
+        return max(len(numbered), repo_count)
 
     # 3. Paragraph blocks separated by empty lines
     blocks = [b.strip() for b in re.split(r"\n\s*\n", proj_text) if b.strip()]
     if len(blocks) > 1:
-        return len(blocks)
+        return max(len(blocks), repo_count)
 
     # 4. Top-level bullet items with title/stack separators
     bullet_items = []
@@ -486,14 +532,14 @@ def estimate_cv_project_count(text: str) -> int:
             ):
                 bullet_items.append(l)
     if bullet_items:
-        return len(bullet_items)
+        return max(len(bullet_items), repo_count)
 
     # 5. Non-bullet title lines
     title_lines = [l for l in lines if not re.match(r"^\s*[\u2022\*\-\u25aa\u25cf]", l) and 3 <= len(l) <= 60]
     if title_lines:
-        return len(title_lines)
+        return max(len(title_lines), repo_count)
 
-    return 1 if lines else 0
+    return max(1 if lines else 0, repo_count, explicit_repo_mentions)
 
 
 def extract_cv_info(text: str, filename: str = "resume.pdf", links: list = None) -> dict:
@@ -561,7 +607,7 @@ def extract_cv_info(text: str, filename: str = "resume.pdf", links: list = None)
             uniq_repos.append(r)
 
     education_tenure = extract_education_tenure(text)
-    cv_project_count = estimate_cv_project_count(text)
+    cv_project_count = estimate_cv_project_count(text, cv_repo_links=uniq_repos)
 
     return {
         "text": text.strip(),

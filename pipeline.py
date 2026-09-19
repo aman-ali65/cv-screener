@@ -4,6 +4,10 @@ import json
 import os
 from datetime import datetime, timedelta, timezone
 
+from dotenv import load_dotenv
+
+load_dotenv()
+
 import analyzer
 import db
 import extract

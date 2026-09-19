@@ -506,4 +506,33 @@ def analyze(cv_text, gh, heuristics, username, role_focus="", education_tenure=N
     for k in ("verified", "unverified", "contradictions"):
         if not isinstance(match.get(k), list):
             match[k] = []
+
+    # Merge deterministic red flags from heuristics if not already present
+    heur_red_flags = (heuristics.get("red_flags") if isinstance(heuristics, dict) else None) or []
+    for hf in heur_red_flags:
+        if hf not in result["red_flags"]:
+            result["red_flags"].insert(0, hf)
+
+    # Programmatic guardrail against LLM score inflation for academic discrepancies:
+    anom = (heuristics.get("anomalies") if isinstance(heuristics, dict) else None) or {}
+    senior_sparse = anom.get("senior_sparse_projects")
+    unbacked_ai = anom.get("unbacked_ai_claims")
+
+    if senior_sparse or unbacked_ai:
+        curr_ps = result.get("passion_score")
+        if curr_ps is not None and curr_ps > 4:
+            result["passion_score"] = 3 if (senior_sparse and unbacked_ai) else 4
+            orig_ev = result.get("passion_evidence") or ""
+            cap_note = "[Score capped at 3-4 due to senior academic tenure with sparse practical output / unbacked AI claims]."
+            result["passion_evidence"] = f"{orig_ev} {cap_note}".strip()
+
+        # Demote suggested_status if Gemini gave a generous 'shortlist'
+        if result.get("suggested_status") == "shortlist":
+            result["suggested_status"] = "reject" if (senior_sparse and unbacked_ai) else "maybe"
+            demote_reason = (
+                "Demoted from shortlist: Candidate exhibits senior academic tenure with sparse project output "
+                "or unbacked AI skill claims."
+            )
+            result["suggested_reason"] = f"{demote_reason} {result.get('suggested_reason', '')}".strip()
+
     return result
