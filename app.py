@@ -373,7 +373,7 @@ def api_bulk_status():
         if type(cid) is not int or cid <= 0:
             abort(400)
     for cid in ids:
-        if db.get(cid):
+        if db.exists(cid):
             db.update(cid, status=status)
     return jsonify({"ok": True})
 

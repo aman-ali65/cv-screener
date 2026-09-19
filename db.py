@@ -44,6 +44,9 @@ CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT
 );
+CREATE INDEX IF NOT EXISTS idx_candidates_proc_state ON candidates(proc_state);
+CREATE INDEX IF NOT EXISTS idx_candidates_status ON candidates(status);
+CREATE INDEX IF NOT EXISTS idx_candidates_scores ON candidates(passion_score, match_score);
 """
 
 COLUMNS = {
@@ -64,6 +67,8 @@ def connect():
     conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=30000")
+    conn.execute("PRAGMA synchronous=NORMAL")
     return conn
 
 
@@ -90,6 +95,15 @@ def get(cid):
     with connect() as c:
         row = c.execute("SELECT * FROM candidates WHERE id=?", (cid,)).fetchone()
     return dict(row) if row else None
+
+
+def exists(cid):
+    """Fast check whether a candidate exists without fetching row data."""
+    if cid is None:
+        return False
+    with connect() as c:
+        row = c.execute("SELECT 1 FROM candidates WHERE id=?", (cid,)).fetchone()
+    return row is not None
 
 
 def all_candidates():

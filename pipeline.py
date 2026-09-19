@@ -38,7 +38,7 @@ def run(cid):
         db.update(cid, proc_state="error", proc_error=f"Could not read this file: {e}")
         return
 
-    manual = bool(c["github_manual"])
+    manual = bool(c.get("github_manual"))
     username = c["github_username"] if manual else ex["github_username"]
     db.update(
         cid,
@@ -56,6 +56,10 @@ def run(cid):
                   proc_error="No readable text in this file (probably a scanned image). Review it by hand.")
         return
 
+    # In-flight check: if candidate was deleted by user, abort immediately
+    if not db.exists(cid):
+        return
+
     # 2. GitHub
     gh = None
     if username:
@@ -64,15 +68,21 @@ def run(cid):
             gh = cached
         else:
             gh = github_client.fetch(username)
+        if not db.exists(cid):
+            return
         db.update(cid, github_json=json.dumps(gh), github_fetched_at=gh["fetched_at"])
     else:
         db.update(cid, github_json=None, github_fetched_at=None)
 
     # 3. Plain-code cross-check (no AI)
+    if not db.exists(cid):
+        return
     heur = analyzer.cross_check(ex["text"], ex["cv_repo_links"], gh, username, ex["name"], ex["email"])
     db.update(cid, heuristics_json=json.dumps(heur))
 
     # 4. Claude evaluation
+    if not db.exists(cid):
+        return
     result = analyzer.analyze(ex["text"], gh, heur, username, db.get_setting("role_focus", ""))
     match = result["cv_github_match"]
     verdict, match_score = match.get("verdict"), match.get("score")
