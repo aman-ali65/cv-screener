@@ -112,7 +112,165 @@ INJECTION_RE = re.compile(
 )
 
 
-def cross_check(cv_text, cv_repo_links, gh, username, cv_name="", cv_email=""):
+AI_KEYWORDS = {
+    "ai", "machine learning", "deep learning", "nlp", "computer vision",
+    "llm", "neural networks", "data science", "pytorch", "tensorflow",
+}
+
+AI_REGEX = re.compile(
+    r"\b(?:" + "|".join(re.escape(k).replace(r"\ ", r"\s+") for k in sorted(AI_KEYWORDS, key=len, reverse=True)) + r")\b",
+    re.I,
+)
+
+
+def _is_ai_related(text):
+    if not text:
+        return False
+    return bool(AI_REGEX.search(str(text)))
+
+
+def cross_check(
+    cv_info,
+    cv_repo_links=None,
+    gh=None,
+    username=None,
+    cv_name="",
+    cv_email="",
+    cv_skills=None,
+    cv_projects=None,
+    github_profile=None,
+    **kwargs
+):
+    # Support both:
+    # 1. cross_check(cv_info, github_profile, cv_skills, cv_projects)
+    # 2. cross_check(cv_text, cv_repo_links, gh, username, cv_name, cv_email)
+
+    actual_repo_links = []
+    actual_gh = None
+    education_tenure = None
+
+    if github_profile is not None:
+        actual_gh = github_profile
+        actual_repo_links = cv_repo_links if isinstance(cv_repo_links, list) else []
+    elif isinstance(cv_repo_links, dict):
+        # 2nd positional argument is github_profile dict
+        actual_gh = cv_repo_links
+        # 3rd positional arg is cv_skills if passed
+        if cv_skills is None and gh is not None and not (isinstance(gh, dict) and "repos" in gh):
+            cv_skills = gh
+        # 4th positional arg is cv_projects if passed
+        if cv_projects is None and username is not None and not isinstance(username, str):
+            cv_projects = username
+            username = ""
+    else:
+        actual_repo_links = cv_repo_links if isinstance(cv_repo_links, list) else []
+        actual_gh = gh if isinstance(gh, dict) else None
+
+    if isinstance(cv_info, dict):
+        cv_text = cv_info.get("text") or cv_info.get("cv_text") or ""
+        actual_repo_links = actual_repo_links or cv_info.get("cv_repo_links") or cv_info.get("repo_links") or []
+        cv_name = cv_name or cv_info.get("name") or ""
+        cv_email = cv_email or cv_info.get("email") or ""
+        username = username or cv_info.get("github_username") or ""
+        education_tenure = cv_info.get("education_tenure") or cv_info.get("tenure")
+        if cv_skills is None:
+            cv_skills = cv_info.get("skills") or cv_info.get("cv_skills")
+        if cv_projects is None:
+            cv_projects = cv_info.get("projects") or cv_info.get("cv_projects")
+    else:
+        cv_text = str(cv_info or "")
+        education_tenure = kwargs.get("education_tenure")
+
+    username = username or ""
+    red_flags = []
+
+    # 1. AI Claim and Anomaly Detection
+    claims_ai = False
+    if cv_skills:
+        if isinstance(cv_skills, (list, set, tuple)):
+            for s in cv_skills:
+                if _is_ai_related(str(s)):
+                    claims_ai = True
+                    break
+        elif isinstance(cv_skills, str):
+            claims_ai = _is_ai_related(cv_skills)
+
+    if not claims_ai and cv_text:
+        claims_ai = _is_ai_related(cv_text)
+
+    # Count AI-related GitHub repos
+    gh_repos = actual_gh.get("repos", []) if isinstance(actual_gh, dict) else []
+    ai_gh_repo_count = 0
+    for r in gh_repos:
+        if isinstance(r, dict):
+            blob = f"{r.get('name', '')} {r.get('description', '')} {r.get('readme_excerpt', '')} {' '.join(r.get('topics', []) if isinstance(r.get('topics'), list) else [])}"
+            if _is_ai_related(blob):
+                ai_gh_repo_count += 1
+        elif isinstance(r, str):
+            if _is_ai_related(r):
+                ai_gh_repo_count += 1
+
+    # Count AI-related CV projects
+    ai_cv_project_count = 0
+    cv_proj_list = cv_projects if isinstance(cv_projects, list) else []
+    for p in cv_proj_list:
+        if isinstance(p, dict):
+            blob = f"{p.get('title', '')} {p.get('description', '')} {p.get('what', '')} {p.get('name', '')}"
+            if _is_ai_related(blob):
+                ai_cv_project_count += 1
+        elif isinstance(p, str):
+            if _is_ai_related(p):
+                ai_cv_project_count += 1
+    if not cv_proj_list and isinstance(cv_projects, (int, float)):
+        ai_cv_project_count = int(cv_projects)
+
+    unbacked_ai_claims = False
+    if claims_ai and ai_gh_repo_count == 0 and ai_cv_project_count <= 1:
+        unbacked_ai_claims = True
+        red_flags.append(
+            "Unbacked AI Skill Claim: Candidate claims AI/ML competencies but demonstrates no open-source AI repositories or substantial portfolio applications."
+        )
+
+    # 2. Senior Sparse Projects Detection
+    tenure_years = None
+    start_year = None
+    grad_year = None
+    if isinstance(education_tenure, dict):
+        tenure_years = education_tenure.get("tenure_years")
+        start_year = education_tenure.get("start_year")
+        grad_year = education_tenure.get("grad_year") or education_tenure.get("end_year")
+        if tenure_years is None and start_year and grad_year:
+            tenure_years = grad_year - start_year
+    elif isinstance(education_tenure, (int, float)):
+        tenure_years = int(education_tenure)
+    else:
+        m = re.search(r"\b(20\d{2})\s*[-–—/to\s]+\s*(20\d{2})\b", cv_text)
+        if m:
+            start_year = int(m.group(1))
+            grad_year = int(m.group(2))
+            tenure_years = grad_year - start_year
+
+    is_senior = False
+    if tenure_years is not None and tenure_years >= 3:
+        is_senior = True
+    elif grad_year in (2025, 2026, 2027) and start_year is not None and start_year <= 2023:
+        is_senior = True
+        if tenure_years is None:
+            tenure_years = grad_year - start_year
+
+    cv_project_count = len(cv_proj_list) if isinstance(cv_projects, list) else (int(cv_projects) if isinstance(cv_projects, (int, float)) else 0)
+    gh_repo_count = len(gh_repos)
+    project_count = cv_project_count + gh_repo_count
+
+    senior_sparse_projects = False
+    if is_senior and project_count <= 2:
+        senior_sparse_projects = True
+        display_tenure = tenure_years if tenure_years is not None else 3
+        years_clause = f"e.g. {start_year}-{grad_year}" if (start_year and grad_year) else "e.g. 2022-2026"
+        red_flags.append(
+            f"Senior Academic Discrepancy: Candidate has spent {display_tenure} years in university ({years_clause}) but only presents {project_count} projects total. Very low practical output for a senior/final-year student."
+        )
+
     out = {
         "injection_suspected": bool(INJECTION_RE.search(cv_text)),
         "github_username": username,
@@ -123,35 +281,49 @@ def cross_check(cv_text, cv_repo_links, gh, username, cv_name="", cv_email=""):
         "repo_links": [],
         "name_match": None,
         "email_match": None,
+        "anomalies": {
+            "senior_sparse_projects": senior_sparse_projects,
+            "unbacked_ai_claims": unbacked_ai_claims,
+            "claims_ai": claims_ai,
+        },
+        "red_flags": red_flags,
     }
-    if not username:
-        return out
-    if not gh or not gh.get("found"):
-        out["profile_found"] = False
-        return out
-    out["profile_found"] = True
 
-    gh_langs = set(gh["metrics"]["languages"])
     text = cv_text.lower()
+    gh_langs = set(actual_gh.get("metrics", {}).get("languages", [])) if actual_gh and isinstance(actual_gh, dict) and "metrics" in actual_gh else set()
+
     for label, pattern, supports in CLAIMS:
         if re.search(pattern, text):
             out["claimed_languages"].append(label)
-            (out["verified_languages"] if supports & gh_langs else out["unverified_languages"]).append(label)
+            if actual_gh and actual_gh.get("found") and (supports & gh_langs):
+                out["verified_languages"].append(label)
+            else:
+                out["unverified_languages"].append(label)
 
-    names = {n.lower() for n in gh.get("repo_names", [r["name"] for r in gh["repos"]])}
-    for link in cv_repo_links:
-        if link["owner"].lower() == username.lower():
-            status = "found" if link["repo"].lower() in names else "not_found"
+    if not username:
+        return out
+
+    if not actual_gh or not actual_gh.get("found"):
+        out["profile_found"] = False
+        return out
+
+    out["profile_found"] = True
+
+    names = {n.lower() for n in actual_gh.get("repo_names", [r["name"] for r in actual_gh.get("repos", []) if "name" in r])}
+    for link in actual_repo_links:
+        if link.get("owner", "").lower() == username.lower():
+            status = "found" if link.get("repo", "").lower() in names else "not_found"
         else:
             status = "other_owner"
         out["repo_links"].append({**link, "status": status})
 
-    gh_name = gh["profile"].get("name", "")
+    gh_name = actual_gh.get("profile", {}).get("name", "")
     if gh_name and cv_name:
         out["name_match"] = _names_match(gh_name, cv_name)
-    gh_email = gh["profile"].get("email", "")
+    gh_email = actual_gh.get("profile", {}).get("email", "")
     if gh_email and cv_email:
         out["email_match"] = gh_email.lower() == cv_email.lower()
+
     return out
 
 

@@ -2,7 +2,14 @@ import os
 import tempfile
 import unittest
 
-from extract import _guess_name, extract_cv, read_file
+from extract import (
+    _guess_name,
+    estimate_cv_project_count,
+    extract_cv,
+    extract_cv_info,
+    extract_education_tenure,
+    read_file,
+)
 
 
 class TestExtract(unittest.TestCase):
@@ -289,6 +296,159 @@ class TestExtract(unittest.TestCase):
         self.assertEqual(res["name"], "Docx Candidate")
         self.assertEqual(res["github_username"], "DocxUser")
         self.assertIn("Python, Flask", res["text"])
+
+    def test_education_tenure_standard_range(self):
+        cv_text = """
+        John Doe
+        Education
+        FAST-NUCES
+        Bachelor of Science in Computer Science
+        2022 - 2026
+        """
+        tenure = extract_education_tenure(cv_text)
+        self.assertEqual(tenure["start_year"], 2022)
+        self.assertEqual(tenure["grad_year"], 2026)
+        self.assertEqual(tenure["tenure_years"], 4)
+        self.assertTrue(tenure["is_current_student"])
+        self.assertEqual(tenure["degree_level"], "bachelor")
+        self.assertIn("Bachelor of Science", tenure["raw_degree_text"])
+
+    def test_education_tenure_ongoing(self):
+        cv_text = """
+        Jane Smith
+        EDUCATION
+        MIT
+        Master of Science in Artificial Intelligence
+        2023 - Present
+        """
+        tenure = extract_education_tenure(cv_text)
+        self.assertEqual(tenure["start_year"], 2023)
+        self.assertIsNone(tenure["grad_year"])
+        self.assertEqual(tenure["tenure_years"], 3)
+        self.assertTrue(tenure["is_current_student"])
+        self.assertEqual(tenure["degree_level"], "master")
+
+    def test_education_tenure_expected_graduation(self):
+        cv_text = """
+        Alex Turner
+        Education
+        Stanford University
+        B.S. in Computer Science
+        Expected Graduation: May 2026
+        """
+        tenure = extract_education_tenure(cv_text)
+        self.assertEqual(tenure["grad_year"], 2026)
+        self.assertEqual(tenure["start_year"], 2022)
+        self.assertEqual(tenure["tenure_years"], 4)
+        self.assertTrue(tenure["is_current_student"])
+        self.assertEqual(tenure["degree_level"], "bachelor")
+
+    def test_education_tenure_prioritizes_bachelor_over_high_school(self):
+        cv_text = """
+        Candidate Name
+        EDUCATION
+        High School Diploma
+        Army Public School
+        2018 - 2022
+
+        B.Sc. Software Engineering
+        National University
+        2022 - 2026
+        """
+        tenure = extract_education_tenure(cv_text)
+        self.assertEqual(tenure["degree_level"], "bachelor")
+        self.assertEqual(tenure["start_year"], 2022)
+        self.assertEqual(tenure["grad_year"], 2026)
+        self.assertEqual(tenure["tenure_years"], 4)
+        self.assertTrue(tenure["is_current_student"])
+
+    def test_education_tenure_past_graduate(self):
+        cv_text = """
+        Alum Candidate
+        Education:
+        B.S. Computer Science, 2017 - 2021
+        """
+        tenure = extract_education_tenure(cv_text)
+        self.assertEqual(tenure["start_year"], 2017)
+        self.assertEqual(tenure["grad_year"], 2021)
+        self.assertEqual(tenure["tenure_years"], 4)
+        self.assertFalse(tenure["is_current_student"])
+
+    def test_estimate_project_count_blocks_and_bullets(self):
+        cv_text = """
+        John Doe
+        PROJECTS
+        Smart Screener | Python, FastAPI
+        - Built automated screening pipeline
+        - Integrated GitHub API and caching
+
+        Chat App | Node.js, Socket.io
+        - Real-time chat rooms
+        - End-to-end encryption
+
+        Portfolio Website
+        - Responsive frontend in React
+        """
+        count = estimate_cv_project_count(cv_text)
+        self.assertEqual(count, 3)
+
+    def test_estimate_project_count_bold_markdown(self):
+        cv_text = """
+        PERSONAL PROJECTS
+        • **AI Resume Screener**: Evaluates CV text and GitHub commits.
+        • **Kubernetes Microservices**: Managed containerized deployments.
+        • **CLI Git Analyzer**: Interactive CLI for repository metrics.
+        • **Weather App**: Forecast aggregator using OpenWeather API.
+        """
+        count = estimate_cv_project_count(cv_text)
+        self.assertEqual(count, 4)
+
+    def test_estimate_project_count_numbered(self):
+        cv_text = """
+        ACADEMIC PROJECTS
+        1. Autonomous Drone Navigation System
+        2. Distributed Key-Value Store with Raft
+        """
+        count = estimate_cv_project_count(cv_text)
+        self.assertEqual(count, 2)
+
+    def test_estimate_project_count_no_section(self):
+        cv_text = """
+        John Doe
+        Education
+        Stanford University
+        Skills
+        Python, Go, Docker
+        """
+        count = estimate_cv_project_count(cv_text)
+        self.assertEqual(count, 0)
+
+    def test_extract_cv_info_direct(self):
+        cv_text = """
+        Sarah Connor
+        Email: sarah@skynet-defense.org
+        Phone: +1 (555) 019-2834
+        GitHub: github.com/sarahconnor
+
+        EDUCATION
+        MIT
+        Bachelor of Science in EECS
+        2022 - 2026
+
+        PROJECTS
+        1. Cyberdyne Scanner (Python, C++)
+        2. Time Displacement Sandbox (Rust)
+        """
+        info = extract_cv_info(cv_text)
+        self.assertEqual(info["name"], "Sarah Connor")
+        self.assertEqual(info["email"], "sarah@skynet-defense.org")
+        self.assertEqual(info["phone"], "+1 (555) 019-2834")
+        self.assertEqual(info["github_username"], "sarahconnor")
+        self.assertEqual(info["cv_project_count"], 2)
+        self.assertEqual(info["education_tenure"]["degree_level"], "bachelor")
+        self.assertEqual(info["education_tenure"]["start_year"], 2022)
+        self.assertEqual(info["education_tenure"]["grad_year"], 2026)
+        self.assertTrue(info["education_tenure"]["is_current_student"])
 
 
 if __name__ == "__main__":

@@ -246,8 +246,260 @@ def _extract_phone(text):
     return None
 
 
-def extract_cv(path, filename):
-    text, links = read_file(path)
+CURRENT_REFERENCE_YEAR = 2026
+
+DEGREE_PRIORITIES = {
+    "phd": 4,
+    "master": 3,
+    "bachelor": 2,
+    "associate": 1,
+}
+
+DEGREE_PATTERNS = [
+    ("phd", re.compile(r"\b(ph\.?d|doctorate|doctoral)\b", re.I), 4),
+    ("master", re.compile(r"\b(m\.?s|m\.?sc|master'?s?|m\.?tech|m\.?eng|mba|postgraduate)\b", re.I), 3),
+    ("bachelor", re.compile(r"\b(b\.?s|b\.?sc|bachelor'?s?|b\.?tech|b\.?e|undergraduate)\b", re.I), 2),
+    ("associate", re.compile(r"\b(associate'?s?|a\.?s)\b", re.I), 1),
+]
+
+HIGH_SCHOOL_RE = re.compile(
+    r"\b(high\s*school|secondary|matriculation|matric|a-?levels?|o-?levels?|intermediate|fsc|ics)\b",
+    re.I,
+)
+
+
+def extract_education_tenure(text: str) -> dict:
+    """Extract academic tenure details from CV text.
+
+    Returns dict with start_year, grad_year, tenure_years, is_current_student,
+    degree_level ("bachelor", "master", "phd", or None), and raw_degree_text.
+    """
+    default_res = {
+        "start_year": None,
+        "grad_year": None,
+        "tenure_years": None,
+        "is_current_student": False,
+        "degree_level": None,
+        "raw_degree_text": None,
+    }
+    if not text:
+        return default_res
+
+    edu_match = re.search(
+        r"(?im)^\s*(?:###?\s*|\d+[\.\)]\s*)?(?:education|academic\s+background|academics|qualifications)\b[^\n]*",
+        text,
+    )
+    if edu_match:
+        sub = text[edu_match.start():]
+        sec_match = re.search(
+            r"(?im)\n\s*(?:###?\s*|\d+[\.\)]\s*)?(?:experience|work\s+experience|employment|projects|skills|technical\s+skills|certifications|awards|publications|leadership|interests|languages|references|contact)\b[^\n]*",
+            sub[1:],
+        )
+        edu_text = sub[1:sec_match.start() + 1] if sec_match else sub
+    else:
+        edu_text = text
+
+    YEAR_RANGE = re.compile(r"\b(19\d{2}|20\d{2})\s*(?:[-–—/]|to)\s*(19\d{2}|20\d{2})\b")
+    YEAR_ONGOING = re.compile(r"\b(19\d{2}|20\d{2})\s*(?:[-–—/]|to)\s*(?:Present|Current|Ongoing|Now)\b", re.I)
+    GRAD_EXP = re.compile(
+        r"(?:expected\s*(?:graduation|graduating|date|completion)?|graduation\s*(?:date)?|class\s+of|anticipated\s*(?:graduation|completion)?|graduating)\s*[:\-\s]*\s*(?:in\s*)?(?:[A-Za-z]+\s+)?(202[0-9])",
+        re.I,
+    )
+
+    lines = [l.strip() for l in edu_text.splitlines() if l.strip()]
+    if not lines:
+        return default_res
+
+    candidates = []
+    for i in range(len(lines)):
+        chunk_lines = lines[max(0, i - 1):min(len(lines), i + 3)]
+        chunk = " ".join(chunk_lines)
+
+        deg_level = None
+        deg_prio = -1
+        raw_text = None
+
+        # First check current line for degree
+        for name, rx, prio in DEGREE_PATTERNS:
+            if rx.search(lines[i]):
+                deg_level = name
+                deg_prio = prio
+                raw_text = lines[i]
+                break
+
+        if deg_level is None:
+            if HIGH_SCHOOL_RE.search(lines[i]):
+                deg_level = None
+                deg_prio = 0
+                raw_text = lines[i]
+            else:
+                # Search adjacent chunk lines
+                for l in chunk_lines:
+                    for name, rx, prio in DEGREE_PATTERNS:
+                        if rx.search(l):
+                            deg_level = name
+                            deg_prio = prio
+                            raw_text = l
+                            break
+                    if deg_level:
+                        break
+
+        sy, gy, ongoing = None, None, False
+        # Check current line for year range first
+        m_range = YEAR_RANGE.search(lines[i])
+        if m_range:
+            sy = int(m_range.group(1))
+            gy = int(m_range.group(2))
+        else:
+            m_ong = YEAR_ONGOING.search(lines[i])
+            if m_ong:
+                sy = int(m_ong.group(1))
+                ongoing = True
+            else:
+                m_exp = GRAD_EXP.search(lines[i])
+                if m_exp:
+                    gy = int(m_exp.group(1))
+                else:
+                    # Fallback to chunk only if current line is not explicitly high school
+                    if deg_prio != 0:
+                        m_range = YEAR_RANGE.search(chunk)
+                        if m_range:
+                            sy = int(m_range.group(1))
+                            gy = int(m_range.group(2))
+                        else:
+                            m_ong = YEAR_ONGOING.search(chunk)
+                            if m_ong:
+                                sy = int(m_ong.group(1))
+                                ongoing = True
+                            m_exp = GRAD_EXP.search(chunk)
+                            if m_exp:
+                                gy = int(m_exp.group(1))
+
+        if sy is not None or gy is not None or deg_prio >= 0:
+            candidates.append({
+                "sy": sy,
+                "gy": gy,
+                "ongoing": ongoing,
+                "deg_level": deg_level,
+                "deg_prio": deg_prio,
+                "raw_text": raw_text or lines[i],
+            })
+
+    if not candidates:
+        return default_res
+
+    def score_entry(c):
+        score = c["deg_prio"] * 100
+        is_cur = False
+        if c["gy"] is not None and c["gy"] >= CURRENT_REFERENCE_YEAR:
+            is_cur = True
+        elif c["ongoing"]:
+            is_cur = True
+        if is_cur:
+            score += 50
+        if c["sy"] is not None:
+            score += 10
+        if c["gy"] is not None:
+            score += 10
+        return score
+
+    best = max(candidates, key=score_entry)
+
+    sy = best["sy"]
+    gy = best["gy"]
+    ongoing = best["ongoing"]
+    deg = best["deg_level"]
+    if deg not in ("bachelor", "master", "phd"):
+        deg = None
+
+    if gy is not None:
+        if sy is None:
+            default_span = 4 if deg == "bachelor" else (2 if deg == "master" else (4 if deg == "phd" else 4))
+            sy = gy - default_span
+        tenure = max(1, gy - sy)
+        is_current = (gy >= CURRENT_REFERENCE_YEAR)
+    elif ongoing and sy is not None:
+        tenure = max(1, CURRENT_REFERENCE_YEAR - sy)
+        is_current = True
+    elif sy is not None:
+        default_span = 4 if deg == "bachelor" else (2 if deg == "master" else 4)
+        gy = sy + default_span
+        tenure = default_span
+        is_current = (gy >= CURRENT_REFERENCE_YEAR)
+    else:
+        tenure = None
+        is_current = False
+
+    return {
+        "start_year": sy,
+        "grad_year": gy,
+        "tenure_years": tenure,
+        "is_current_student": is_current,
+        "degree_level": deg,
+        "raw_degree_text": best["raw_text"],
+    }
+
+
+def estimate_cv_project_count(text: str) -> int:
+    """Detect project section markers and estimate total distinct projects listed on CV."""
+    if not text:
+        return 0
+
+    proj_header_re = re.compile(
+        r"(?im)^\s*(?:###?\s*|\d+[\.\)]\s*)?(?:projects|academic\s+projects|personal\s+projects|key\s+projects|selected\s+projects|technical\s+projects|featured\s+projects)\b[^\n]*"
+    )
+    m = proj_header_re.search(text)
+    if not m:
+        return 0
+
+    sub = text[m.end():]
+    next_sec_re = re.compile(
+        r"(?im)\n\s*(?:###?\s*|\d+[\.\)]\s*)?(?:education|academic\s+background|experience|work\s+experience|employment|skills|technical\s+skills|certifications|awards|publications|leadership|interests|languages|references|contact)\b[^\n]*"
+    )
+    m_next = next_sec_re.search(sub)
+    proj_text = sub[:m_next.start()] if m_next else sub
+    lines = [l.strip() for l in proj_text.splitlines() if l.strip()]
+    if not lines:
+        return 0
+
+    # 1. Bold project titles
+    bold_projects = [l for l in lines if re.match(r"^\s*[\u2022\*\-\u25aa\u25cf]?\s*\*\*([^*]{3,60})\*\*", l)]
+    if bold_projects:
+        return len(bold_projects)
+
+    # 2. Numbered items
+    numbered = [l for l in lines if re.match(r"^\s*\d+[\.\)]\s+([A-Za-z0-9][^\n]{3,60})", l)]
+    if numbered:
+        return len(numbered)
+
+    # 3. Paragraph blocks separated by empty lines
+    blocks = [b.strip() for b in re.split(r"\n\s*\n", proj_text) if b.strip()]
+    if len(blocks) > 1:
+        return len(blocks)
+
+    # 4. Top-level bullet items with title/stack separators
+    bullet_items = []
+    for l in lines:
+        if re.match(r"^\s*[\u2022\*\-\u25aa\u25cf]\s+[A-Za-z0-9]", l):
+            if re.search(r"[:|–—]|\b(202[0-9]|201[0-9])\b", l) or not any(
+                w in l.lower() for w in ["developed", "built", "implemented", "created", "designed", "worked on", "responsible"]
+            ):
+                bullet_items.append(l)
+    if bullet_items:
+        return len(bullet_items)
+
+    # 5. Non-bullet title lines
+    title_lines = [l for l in lines if not re.match(r"^\s*[\u2022\*\-\u25aa\u25cf]", l) and 3 <= len(l) <= 60]
+    if title_lines:
+        return len(title_lines)
+
+    return 1 if lines else 0
+
+
+def extract_cv_info(text: str, filename: str = "resume.pdf", links: list = None) -> dict:
+    """Extract candidate details, contact info, links, education tenure, and project count."""
+    if links is None:
+        links = []
     blob = text + "\n" + "\n".join(links)
 
     profile_users = Counter()
@@ -308,6 +560,9 @@ def extract_cv(path, filename):
             seen.add(key)
             uniq_repos.append(r)
 
+    education_tenure = extract_education_tenure(text)
+    cv_project_count = estimate_cv_project_count(text)
+
     return {
         "text": text.strip(),
         "name": _guess_name(text, filename),
@@ -319,4 +574,11 @@ def extract_cv(path, filename):
         "other_links": others[:10],
         "cv_repo_links": uniq_repos[:20],
         "repo_links": uniq_repos[:20],
+        "education_tenure": education_tenure,
+        "cv_project_count": cv_project_count,
     }
+
+
+def extract_cv(path, filename):
+    text, links = read_file(path)
+    return extract_cv_info(text, filename=filename, links=links)
