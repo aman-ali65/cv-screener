@@ -6,11 +6,16 @@
   // ---------------------------------------------------------------- live update while processing
   if (["queued", "processing"].includes(root.dataset.state)) {
     const timer = setInterval(async () => {
-      const data = await (await fetch("/api/candidates")).json();
-      const me = data.candidates.find((r) => r.id === id);
-      if (me && !["queued", "processing"].includes(me.proc_state)) {
-        clearInterval(timer);
-        location.reload();
+      try {
+        const res = await fetch(`/api/candidate/${id}/state`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data && ["done", "error"].includes(data.proc_state)) {
+          clearInterval(timer);
+          location.reload();
+        }
+      } catch {
+        // Network transient issue; continue polling
       }
     }, 2500);
   }
@@ -41,9 +46,19 @@
   }
   $$("#decs .dec").forEach((b) => b.addEventListener("click", () => decide(b.dataset.set)));
 
+  function isEditingOrModalActive() {
+    const el = document.activeElement;
+    if (!el) return false;
+    if (["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName)) return true;
+    if (el.isContentEditable || el.closest("[contenteditable='true']")) return true;
+    if (el.closest("dialog, [role='dialog'], [aria-modal='true'], .modal")) return true;
+    if (document.querySelector("dialog[open], [aria-modal='true']:not([aria-hidden='true']), .modal.show, .modal.open, .modal.is-active")) return true;
+    return false;
+  }
+
   document.addEventListener("keydown", (e) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if (["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) return;
+    if (isEditingOrModalActive()) return;
     const map = { 1: "shortlist", 2: "maybe", 3: "reject" };
     if (map[e.key]) decide(map[e.key]);
   });

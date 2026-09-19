@@ -45,9 +45,11 @@ def _worker():
         try:
             pipeline.run(cid)
         except (github_client.GitHubError, analyzer.ConfigError, analyzer.AnalysisError) as e:
-            db.update(cid, proc_state="error", proc_error=str(e)[:500])
+            if db.get(cid):
+                db.update(cid, proc_state="error", proc_error=str(e)[:500])
         except Exception as e:  # never let one bad CV kill the worker
-            db.update(cid, proc_state="error", proc_error=f"Unexpected error: {e}"[:500])
+            if db.get(cid):
+                db.update(cid, proc_state="error", proc_error=f"Unexpected error: {e}"[:500])
         finally:
             with _lock:
                 _pending.discard(cid)
@@ -265,8 +267,8 @@ def export_csv():
         if wanted and c["status"] != wanted:
             continue
         an = db.loads(c["analysis_json"]) or {}
-        skills_str = "; ".join(an.get("skills") or [])
-        red_flags_str = "; ".join(an.get("red_flags") or [])
+        skills_str = "; ".join(safe_csv(s) for s in (an.get("skills") or []))
+        red_flags_str = "; ".join(safe_csv(f) for f in (an.get("red_flags") or []))
         w.writerow([
             c["id"],
             safe_csv(normalize_text(c["name"])),
@@ -279,8 +281,8 @@ def export_csv():
             f"https://github.com/{c['github_username']}" if c["github_username"] else "",
             safe_csv(normalize_text(c["linkedin_url"] or "")),
             safe_csv(normalize_text(c["summary"])),
-            safe_csv(normalize_text(skills_str)),
-            safe_csv(normalize_text(red_flags_str)),
+            normalize_text(skills_str),
+            normalize_text(red_flags_str),
             safe_csv(normalize_text(c["notes"])),
         ])
     name = f"candidates_{wanted or 'all'}.csv"
@@ -332,7 +334,7 @@ def _candidate_or_404(cid):
     return c
 
 
-@app.get("/api/candidate/<cid>/state")
+@app.get("/api/candidate/<int:cid>/state")
 def api_candidate_state(cid):
     c = _candidate_or_404(cid)
     return jsonify({
@@ -412,7 +414,10 @@ def api_links(cid):
         abort(400)
     username = (github_val or "").strip().lstrip("@")
     username = username.split("github.com/")[-1].split("/")[0]
-    fields = {"github_username": username or None, "github_manual": 1 if username else 0}
+    fields = {}
+    if "github_username" in data:
+        fields["github_username"] = username or None
+        fields["github_manual"] = 1
     if "linkedin_url" in data:
         fields["linkedin_url"] = (linkedin_val or "").strip() or None
     db.update(c["id"], **fields)

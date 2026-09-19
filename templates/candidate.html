@@ -17,9 +17,9 @@
 <div id="detail" data-id="{{ c.id }}" data-state="{{ c.proc_state }}" data-status="{{ c.status }}">
 
 {% if c.proc_state in ('queued', 'processing') %}
-  <div class="banner banner-info"><span class="spin"></span>{{ 'Waiting in the queue…' if c.proc_state == 'queued' else 'Reading the CV and checking GitHub…' }} This page updates itself when it finishes.</div>
+  <div class="banner banner-info" role="status" aria-live="polite"><span class="spin"></span>{{ 'Waiting in the queue…' if c.proc_state == 'queued' else 'Reading the CV and checking GitHub…' }} This page updates itself when it finishes.</div>
 {% elif c.proc_state == 'error' %}
-  <div class="banner banner-stop"><div><strong>Analysis didn't finish.</strong> {{ c.proc_error }}</div><button class="btn" id="btn-reanalyze">Retry</button></div>
+  <div class="banner banner-stop" role="alert"><div><strong>Analysis didn't finish.</strong> {{ c.proc_error }}</div><button class="btn" id="btn-reanalyze">Retry</button></div>
 {% endif %}
 
 {% if c.heur and c.heur.injection_suspected %}
@@ -183,9 +183,9 @@
     <section class="panel">
       <h2>Decision</h2>
       <div class="decs decs-big" id="decs">
-        <button class="dec dec-go" data-set="shortlist" aria-pressed="{{ 'true' if c.status == 'shortlist' else 'false' }}">Shortlist</button>
-        <button class="dec dec-hold" data-set="maybe" aria-pressed="{{ 'true' if c.status == 'maybe' else 'false' }}">Maybe</button>
-        <button class="dec dec-stop" data-set="reject" aria-pressed="{{ 'true' if c.status == 'reject' else 'false' }}">Reject</button>
+        <button class="dec dec-go" data-set="shortlist" aria-pressed="{{ 'true' if c.status == 'shortlist' else 'false' }}" aria-keyshortcuts="1">Shortlist</button>
+        <button class="dec dec-hold" data-set="maybe" aria-pressed="{{ 'true' if c.status == 'maybe' else 'false' }}" aria-keyshortcuts="2">Maybe</button>
+        <button class="dec dec-stop" data-set="reject" aria-pressed="{{ 'true' if c.status == 'reject' else 'false' }}" aria-keyshortcuts="3">Reject</button>
       </div>
       <label class="check"><input type="checkbox" id="auto-next"> Go to the next candidate after deciding</label>
       <p class="tiny muted">Keys 1, 2, 3 set the decision. Press the same one again to undo.</p>
