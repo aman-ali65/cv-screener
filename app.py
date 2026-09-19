@@ -161,9 +161,9 @@ def _sorted_ready():
 @app.context_processor
 def inject_globals():
     return {
-        "has_anthropic_key": bool(os.getenv("ANTHROPIC_API_KEY")),
+        "has_gemini_key": bool(os.getenv("GEMINI_API_KEY")),
         "has_github_token": bool(os.getenv("GITHUB_TOKEN")),
-        "model_name": analyzer.MODEL,
+        "model_name": os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
     }
 
 
@@ -206,18 +206,57 @@ def settings():
     return render_template("settings.html", role_focus=db.get_setting("role_focus", ""), saved=saved)
 
 
-@app.get("/cv/<int:cid>")
+FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def safe_csv(val):
+    """Neutralize formula execution in Excel/Sheets if val begins with =, +, -, @, \\t, or \\r."""
+    if val is None:
+        return ""
+    val_str = str(val)
+    if val_str.startswith(FORMULA_PREFIXES) or val_str.lstrip(" ").startswith(FORMULA_PREFIXES):
+        return "'" + val_str
+    return val_str
+
+
+def normalize_text(val):
+    """Normalize \\r\\n and \\r to spaces in text columns."""
+    if val is None:
+        return ""
+    return str(val).replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+
+
+def sanitize_download_name(filename):
+    """Sanitize filename to remove ASCII control characters, newlines, path separators, and quotes."""
+    if not filename or not isinstance(filename, str):
+        return "download"
+    base = os.path.basename(filename.replace("\\", "/"))
+    cleaned = "".join(ch for ch in base if not (ord(ch) < 32 or ord(ch) == 127 or ch in '/\\"'))
+    cleaned = cleaned.strip(". ")
+    return cleaned or "download"
+
+
+@app.get("/cv/<cid>")
 def cv_file(cid):
-    c = db.get(cid)
+    try:
+        cid_int = int(cid)
+        if cid_int <= 0:
+            abort(400)
+    except (ValueError, TypeError):
+        abort(400)
+    c = db.get(cid_int)
     if not c:
         abort(404)
-    return send_from_directory(db.CV_DIR, c["stored_name"], download_name=c["filename"],
+    download_name = sanitize_download_name(c["filename"])
+    return send_from_directory(db.CV_DIR, c["stored_name"], download_name=download_name,
                                as_attachment=not c["stored_name"].lower().endswith(".pdf"))
 
 
 @app.get("/export.csv")
 def export_csv():
     wanted = request.args.get("status")
+    if wanted and wanted not in STATUSES:
+        abort(400)
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["id", "name", "email", "phone", "status", "passion", "match", "match_verdict", "github", "linkedin",
@@ -226,12 +265,23 @@ def export_csv():
         if wanted and c["status"] != wanted:
             continue
         an = db.loads(c["analysis_json"]) or {}
+        skills_str = "; ".join(an.get("skills") or [])
+        red_flags_str = "; ".join(an.get("red_flags") or [])
         w.writerow([
-            c["id"], c["name"], c["email"], c["phone"], c["status"], c["passion_score"], c["match_score"],
+            c["id"],
+            safe_csv(normalize_text(c["name"])),
+            safe_csv(normalize_text(c["email"])),
+            safe_csv(normalize_text(c["phone"])),
+            c["status"],
+            c["passion_score"],
+            c["match_score"],
             c["match_verdict"],
             f"https://github.com/{c['github_username']}" if c["github_username"] else "",
-            c["linkedin_url"] or "", c["summary"] or "", "; ".join(an.get("skills") or []),
-            "; ".join(an.get("red_flags") or []), (c["notes"] or "").replace("\n", " "),
+            safe_csv(normalize_text(c["linkedin_url"] or "")),
+            safe_csv(normalize_text(c["summary"])),
+            safe_csv(normalize_text(skills_str)),
+            safe_csv(normalize_text(red_flags_str)),
+            safe_csv(normalize_text(c["notes"])),
         ])
     name = f"candidates_{wanted or 'all'}.csv"
     return Response(buf.getvalue(), mimetype="text/csv", headers={"Content-Disposition": f"attachment; filename={name}"})
@@ -270,72 +320,117 @@ def api_upload():
 
 
 def _candidate_or_404(cid):
-    c = db.get(cid)
+    try:
+        cid_int = int(cid)
+        if cid_int <= 0:
+            abort(400)
+    except (ValueError, TypeError):
+        abort(400)
+    c = db.get(cid_int)
     if not c:
         abort(404)
     return c
 
 
-@app.post("/api/candidate/<int:cid>/status")
+@app.get("/api/candidate/<cid>/state")
+def api_candidate_state(cid):
+    c = _candidate_or_404(cid)
+    return jsonify({
+        "id": c["id"],
+        "proc_state": c["proc_state"],
+        "proc_error": c["proc_error"],
+        "status": c["status"],
+    })
+
+
+@app.post("/api/candidate/<cid>/status")
 def api_status(cid):
-    _candidate_or_404(cid)
-    status = (request.get_json(silent=True) or {}).get("status")
+    c = _candidate_or_404(cid)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        abort(400)
+    status = data.get("status")
     if status not in STATUSES:
         abort(400)
-    db.update(cid, status=status)
+    db.update(c["id"], status=status)
     return jsonify({"ok": True})
 
 
 @app.post("/api/bulk_status")
 def api_bulk_status():
-    data = request.get_json(silent=True) or {}
-    if data.get("status") not in STATUSES:
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
         abort(400)
-    for cid in data.get("ids", []):
-        if isinstance(cid, int) and db.get(cid):
-            db.update(cid, status=data["status"])
+    status = data.get("status")
+    if status not in STATUSES:
+        abort(400)
+    ids = data.get("ids")
+    if not isinstance(ids, list):
+        abort(400)
+    if len(ids) > 1000:
+        abort(400)
+    for cid in ids:
+        if type(cid) is not int or cid <= 0:
+            abort(400)
+    for cid in ids:
+        if db.get(cid):
+            db.update(cid, status=status)
     return jsonify({"ok": True})
 
 
-@app.post("/api/candidate/<int:cid>/notes")
+@app.post("/api/candidate/<cid>/notes")
 def api_notes(cid):
-    _candidate_or_404(cid)
-    data = request.get_json(silent=True) or {}
+    c = _candidate_or_404(cid)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        abort(400)
     fields = {}
     if "notes" in data:
         fields["notes"] = str(data["notes"])[:5000]
     if "linkedin_checked" in data:
         fields["linkedin_checked"] = 1 if data["linkedin_checked"] else 0
-    db.update(cid, **fields)
+    db.update(c["id"], **fields)
     return jsonify({"ok": True})
 
 
-@app.post("/api/candidate/<int:cid>/links")
+@app.post("/api/candidate/<cid>/links")
 def api_links(cid):
     """Fix a wrong or missing GitHub username by hand, then re-run the analysis."""
-    _candidate_or_404(cid)
-    data = request.get_json(silent=True) or {}
-    username = (data.get("github_username") or "").strip().lstrip("@")
+    c = _candidate_or_404(cid)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        abort(400)
+    github_val = data.get("github_username")
+    if github_val is not None and not isinstance(github_val, str):
+        abort(400)
+    linkedin_val = data.get("linkedin_url")
+    if linkedin_val is not None and not isinstance(linkedin_val, str):
+        abort(400)
+    if github_val and len(github_val) > 255:
+        abort(400)
+    if linkedin_val and len(linkedin_val) > 2048:
+        abort(400)
+    username = (github_val or "").strip().lstrip("@")
     username = username.split("github.com/")[-1].split("/")[0]
     fields = {"github_username": username or None, "github_manual": 1 if username else 0}
     if "linkedin_url" in data:
-        fields["linkedin_url"] = (data["linkedin_url"] or "").strip() or None
-    db.update(cid, **fields)
-    enqueue(cid)
+        fields["linkedin_url"] = (linkedin_val or "").strip() or None
+    db.update(c["id"], **fields)
+    enqueue(c["id"])
     return jsonify({"ok": True})
 
 
-@app.post("/api/candidate/<int:cid>/reanalyze")
+@app.post("/api/candidate/<cid>/reanalyze")
 def api_reanalyze(cid):
-    _candidate_or_404(cid)
-    enqueue(cid)
+    c = _candidate_or_404(cid)
+    enqueue(c["id"])
     return jsonify({"ok": True})
 
 
-@app.post("/api/candidate/<int:cid>/delete")
+@app.post("/api/candidate/<cid>/delete")
 def api_delete(cid):
     c = _candidate_or_404(cid)
-    db.delete(cid)
+    db.delete(c["id"])
     try:
         os.remove(os.path.join(db.CV_DIR, c["stored_name"]))
     except OSError:

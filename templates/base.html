@@ -18,7 +18,7 @@
         <a href="{{ url_for('settings') }}" class="{{ 'on' if request.endpoint == 'settings' }}">Role &amp; setup</a>
       </nav>
       <div class="topbar-right">
-        {% if not has_anthropic_key %}<a class="chip chip-stop" href="{{ url_for('settings') }}">Anthropic key missing</a>{% endif %}
+        {% if not has_gemini_key %}<a class="chip chip-stop" href="{{ url_for('settings') }}">Gemini key missing</a>{% endif %}
         {% if not has_github_token %}<a class="chip chip-hold" href="{{ url_for('settings') }}">No GitHub token</a>{% endif %}
       </div>
     </div>

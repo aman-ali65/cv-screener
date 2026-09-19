@@ -16,16 +16,16 @@
 
   <section class="panel">
     <h2>Re-analyze everyone</h2>
-    <p class="muted">Runs every CV through the pipeline again with your current role description. It uses Claude API credits for each CV. Your decisions and notes are kept.</p>
+    <p class="muted">Runs every CV through the pipeline again with your current role description. It uses Gemini API credits for each CV. Your decisions and notes are kept.</p>
     <button class="btn" id="reanalyze-all">Re-analyze all CVs</button>
   </section>
 
   <section class="panel">
     <h2>Setup</h2>
     <table class="setup">
-      <tr><th>Anthropic API key</th><td>{% if has_anthropic_key %}<span class="badge badge-go">Set</span>{% else %}<span class="badge badge-stop">Missing</span> Add <code>ANTHROPIC_API_KEY</code> to the <code>.env</code> file, then restart the app.{% endif %}</td></tr>
+      <tr><th>Gemini API key</th><td>{% if has_gemini_key %}<span class="badge badge-go">Set</span>{% else %}<span class="badge badge-stop">Missing</span> Add <code>GEMINI_API_KEY</code> to the <code>.env</code> file (get one at <a href="https://aistudio.google.com/" target="_blank" rel="noopener">Google AI Studio</a>), then restart the app.{% endif %}</td></tr>
       <tr><th>GitHub token</th><td>{% if has_github_token %}<span class="badge badge-go">Set</span> Up to 5,000 requests an hour.{% else %}<span class="badge badge-hold">Missing</span> Without it GitHub allows only 60 requests an hour, about 6 candidates. Add <code>GITHUB_TOKEN</code> to <code>.env</code> (a token with no special permissions is enough).{% endif %}</td></tr>
-      <tr><th>Model</th><td><code>{{ model_name }}</code> <span class="muted">Change it with <code>CLAUDE_MODEL</code> in <code>.env</code>.</span></td></tr>
+      <tr><th>Model</th><td><code>{{ model_name }}</code> <span class="muted">Change it with <code>GEMINI_MODEL</code> in <code>.env</code>.</span></td></tr>
       <tr><th>LinkedIn</th><td class="muted">Can't be read automatically. It doesn't allow scraping, so each profile opens in your browser for a manual look.</td></tr>
     </table>
   </section>
@@ -34,7 +34,7 @@
 {% block scripts %}
 <script>
   document.getElementById("reanalyze-all").addEventListener("click", async () => {
-    if (!confirm("Re-analyze every CV? This uses Claude API credits for each one.")) return;
+    if (!confirm("Re-analyze every CV? This uses Gemini API credits for each one.")) return;
     const r = await api("/api/reanalyze_all");
     toast(`${r.requeued} CVs queued.`);
     setTimeout(() => (location.href = "/"), 700);
