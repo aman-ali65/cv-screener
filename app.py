@@ -15,6 +15,7 @@ load_dotenv()
 from flask import Flask, Response, abort, jsonify, redirect, render_template, request, send_from_directory, url_for  # noqa: E402
 
 import analyzer  # noqa: E402
+import ats  # noqa: E402
 import db  # noqa: E402
 import github_client  # noqa: E402
 import pipeline  # noqa: E402
@@ -86,6 +87,12 @@ def _light(c):
             "stars": m.get("stars_total", 0),
             "langs": list(m.get("languages", []))[:3],
         }
+    ats_data = db.loads(c.get("ats_json")) or {}
+    ats_score = c.get("ats_score")
+    if ats_score is None and ats_data:
+        ats_score = ats_data.get("total")
+    ats_grade = ats_data.get("grade")
+
     return {
         "id": c["id"],
         "name": c["name"] or c["filename"],
@@ -99,6 +106,8 @@ def _light(c):
         "confidence": an.get("passion_confidence"),
         "match": c["match_score"],
         "verdict": c["match_verdict"],
+        "ats_score": ats_score,
+        "ats_grade": ats_grade,
         "status": c["status"],
         "suggested": an.get("suggested_status"),
         "proc_state": c["proc_state"],
@@ -178,12 +187,25 @@ def _detail(c):
         "anomalies": anomalies,
     }
 
+    ats_data = db.loads(c.get("ats_json"))
+    if not ats_data:
+        ats_data = ats.score_cv({
+            "text": c.get("cv_text") or "",
+            "name": c.get("name"),
+            "email": c.get("email"),
+            "phone": c.get("phone"),
+            "linkedin_url": c.get("linkedin_url"),
+            "github_username": c.get("github_username"),
+            "other_links": db.loads(c.get("links_json"), []),
+        }, role_focus=db.get_setting("role_focus", ""))
+
     return {
         **_light(c),
         "ledger": _ledger(heur, gh),
         "phone": c["phone"],
         "notes": c["notes"] or "",
         "analysis": db.loads(c["analysis_json"]),
+        "ats": ats_data,
         "github": gh,
         "heur": heur,
         "deep_audit": deep_audit,

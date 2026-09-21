@@ -39,6 +39,8 @@ CREATE TABLE IF NOT EXISTS candidates (
   linkedin_checked INTEGER DEFAULT 0,
   proc_state TEXT DEFAULT 'queued',
   proc_error TEXT,
+  ats_score INTEGER DEFAULT NULL,
+  ats_json TEXT DEFAULT NULL,
   created_at TEXT,
   updated_at TEXT
 );
@@ -57,7 +59,7 @@ COLUMNS = {
     "cv_repo_links_json", "cv_text", "github_json", "github_fetched_at",
     "heuristics_json", "analysis_json", "passion_score", "match_score",
     "match_verdict", "summary", "status", "notes", "linkedin_checked",
-    "proc_state", "proc_error",
+    "proc_state", "proc_error", "ats_score", "ats_json",
 }
 
 
@@ -78,6 +80,15 @@ def init():
     os.makedirs(CV_DIR, exist_ok=True)
     with connect() as c:
         c.executescript(SCHEMA)
+        for col, col_type in (("ats_score", "INTEGER"), ("ats_json", "TEXT")):
+            try:
+                c.execute(f"ALTER TABLE candidates ADD COLUMN {col} {col_type}")
+            except sqlite3.OperationalError:
+                pass
+        try:
+            c.execute("CREATE INDEX IF NOT EXISTS idx_candidates_ats_score ON candidates(ats_score)")
+        except sqlite3.OperationalError:
+            pass
 
 
 def add_candidate(filename, stored_name, file_hash):
@@ -225,6 +236,15 @@ def get_analytics_summary() -> dict:
         "81-100": 0,
     }
 
+    ats_buckets = {
+        "90-100": 0,
+        "80-89": 0,
+        "65-79": 0,
+        "50-64": 0,
+        "0-49": 0,
+    }
+    ats_scores = []
+
     skill_counter = Counter()
 
     anomalies = {
@@ -249,7 +269,7 @@ def get_analytics_summary() -> dict:
 
     with connect() as c:
         rows = c.execute(
-            """SELECT id, status, proc_state, passion_score, match_score,
+            """SELECT id, status, proc_state, passion_score, match_score, ats_score,
                       match_verdict, github_username, cv_text, heuristics_json, analysis_json
                FROM candidates ORDER BY id"""
         ).fetchall()
@@ -307,6 +327,24 @@ def get_analytics_summary() -> dict:
                     match_buckets["61-80"] += 1
                 else:
                     match_buckets["81-100"] += 1
+            except (ValueError, TypeError):
+                pass
+
+        ats_s = r["ats_score"]
+        if ats_s is not None:
+            try:
+                ats_val = int(ats_s)
+                ats_scores.append(ats_val)
+                if ats_val >= 90:
+                    ats_buckets["90-100"] += 1
+                elif ats_val >= 80:
+                    ats_buckets["80-89"] += 1
+                elif ats_val >= 65:
+                    ats_buckets["65-79"] += 1
+                elif ats_val >= 50:
+                    ats_buckets["50-64"] += 1
+                else:
+                    ats_buckets["0-49"] += 1
             except (ValueError, TypeError):
                 pass
 
@@ -402,11 +440,16 @@ def get_analytics_summary() -> dict:
         "score_distribution": {
             "passion_score": passion_buckets,
             "match_score": match_buckets,
+            "ats_score": ats_buckets,
         },
         "score_histogram": {
             "passion_score": passion_buckets,
             "match_score": match_buckets,
+            "ats_score": ats_buckets,
         },
+        "ats_distribution": ats_buckets,
+        "ats_score": ats_buckets,
+        "avg_ats_score": round(sum(ats_scores) / len(ats_scores), 1) if ats_scores else None,
         "top_skills": top_skills,
         "skills": top_skills,
         "anomalies": {

@@ -9,6 +9,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 import analyzer
+import ats
 import db
 import extract
 import github_client
@@ -57,6 +58,8 @@ def run(cid):
     else:
         username = ex.get("github_username")
 
+    ats_result = ats.score_cv(ex, role_focus=db.get_setting("role_focus", ""))
+
     db.update(
         cid,
         cv_text=ex["text"],
@@ -67,6 +70,8 @@ def run(cid):
         links_json=json.dumps(ex.get("other_links", [])),
         cv_repo_links_json=json.dumps(ex.get("cv_repo_links", [])),
         github_username=username,
+        ats_score=ats_result["total"],
+        ats_json=json.dumps(ats_result),
     )
     if len(ex["text"]) < 80:
         if not db.get(cid):
@@ -174,6 +179,8 @@ def run(cid):
         passion_score=result.get("passion_score"),
         match_score=match_score,
         match_verdict=verdict,
+        ats_score=ats_result["total"],
+        ats_json=json.dumps(ats_result),
         summary=result.get("summary"),
         name=c.get("name") or result.get("name") or ex.get("name"),
         proc_state="done",

@@ -58,6 +58,126 @@
     </section>
     {% endif %}
 
+    {% set ats = c.ats %}
+    {% if ats %}
+    <section class="panel ats-scorecard-panel">
+      <header class="panel-head">
+        <div>
+          <h2>ATS Resume Scorecard</h2>
+          <p class="tiny muted" style="margin: 2px 0 0;">Deterministic parseability, formatting, impact &amp; skill depth</p>
+        </div>
+        <div class="ats-overall-badge">
+          {% if ats.grade == 'A' %}
+            <span class="badge badge-go">Grade A · {{ ats.verdict_label }}</span>
+          {% elif ats.grade == 'B' %}
+            <span class="badge badge-go">Grade B · {{ ats.verdict_label }}</span>
+          {% elif ats.grade == 'C' %}
+            <span class="badge badge-hold">Grade C · {{ ats.verdict_label }}</span>
+          {% else %}
+            <span class="badge badge-stop">Grade {{ ats.grade }} · {{ ats.verdict_label }}</span>
+          {% endif %}
+        </div>
+      </header>
+
+      <!-- Overall Gauge & Quick Stats -->
+      <div class="ats-hero-row">
+        <div class="ats-gauge-box">
+          <div class="ats-total-score">
+            <span class="ats-big-num">{{ ats.total }}</span>
+            <span class="ats-max-num">/ 100</span>
+          </div>
+          <div class="tiny muted">{{ ats.word_count }} words · ~{{ ats.reading_time_minutes }} min read</div>
+        </div>
+
+        <!-- 4 Pillar Progress Bars -->
+        <div class="ats-pillars-grid">
+          <!-- Pillar 1 -->
+          <div class="ats-pillar-card">
+            <div class="pillar-label-row">
+              <span class="pillar-name">1. Contact Completeness</span>
+              <span class="pillar-score"><strong>{{ ats.pillars.contact.score }}</strong> / 20</span>
+            </div>
+            <div class="pillar-bar"><i class="pbar-fill pbar-{{ ats.pillars.contact.status }}" style="width: {{ ats.pillars.contact.percentage }}%;"></i></div>
+          </div>
+
+          <!-- Pillar 2 -->
+          <div class="ats-pillar-card">
+            <div class="pillar-label-row">
+              <span class="pillar-name">2. Structure &amp; Layout</span>
+              <span class="pillar-score"><strong>{{ ats.pillars.structure.score }}</strong> / 25</span>
+            </div>
+            <div class="pillar-bar"><i class="pbar-fill pbar-{{ ats.pillars.structure.status }}" style="width: {{ ats.pillars.structure.percentage }}%;"></i></div>
+          </div>
+
+          <!-- Pillar 3 -->
+          <div class="ats-pillar-card">
+            <div class="pillar-label-row">
+              <span class="pillar-name">3. Impact &amp; Metrics</span>
+              <span class="pillar-score"><strong>{{ ats.pillars.impact.score }}</strong> / 25</span>
+            </div>
+            <div class="pillar-bar"><i class="pbar-fill pbar-{{ ats.pillars.impact.status }}" style="width: {{ ats.pillars.impact.percentage }}%;"></i></div>
+          </div>
+
+          <!-- Pillar 4 -->
+          <div class="ats-pillar-card">
+            <div class="pillar-label-row">
+              <span class="pillar-name">4. Technical Skills</span>
+              <span class="pillar-score"><strong>{{ ats.pillars.skills.score }}</strong> / 30</span>
+            </div>
+            <div class="pillar-bar"><i class="pbar-fill pbar-{{ ats.pillars.skills.status }}" style="width: {{ ats.pillars.skills.percentage }}%;"></i></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Strengths & Improvements Callouts -->
+      {% if ats.strengths or ats.improvements %}
+      <div class="ats-insights-grid">
+        {% if ats.strengths %}
+        <div class="ats-insight-col">
+          <h3>ATS Strengths</h3>
+          <ul class="plain">
+            {% for strg in ats.strengths %}
+              <li><span class="mark ok">✓</span><span>{{ strg }}</span></li>
+            {% endfor %}
+          </ul>
+        </div>
+        {% endif %}
+
+        {% if ats.improvements %}
+        <div class="ats-insight-col">
+          <h3>High-Priority Improvements</h3>
+          <ul class="plain">
+            {% for imp in ats.improvements %}
+              <li><span class="mark bad">!</span><span>{{ imp }}</span></li>
+            {% endfor %}
+          </ul>
+        </div>
+        {% endif %}
+      </div>
+      {% endif %}
+
+      <!-- Expandable ATS Parseability Checklist -->
+      {% if ats.checklist %}
+      <details class="ats-checklist-details">
+        <summary><strong>ATS Parseability Checklist ({{ ats.checklist|selectattr('status', 'equalto', 'pass')|list|length }}/{{ ats.checklist|length }} Passing)</strong></summary>
+        <div class="ats-checklist-grid">
+          {% for item in ats.checklist %}
+          <div class="ats-check-item ats-check-{{ item.status }}">
+            <span class="mark {% if item.status == 'pass' %}ok{% elif item.status == 'warn' %}na{% else %}bad{% endif %}">
+              {% if item.status == 'pass' %}✓{% elif item.status == 'warn' %}!{% else %}✗{% endif %}
+            </span>
+            <div class="ats-check-text">
+              <div class="ats-check-title">{{ item.label }}</div>
+              <div class="tiny muted">{{ item.hint }}</div>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      </details>
+      {% endif %}
+    </section>
+    {% endif %}
+
     <section class="panel ledger">
       <header class="panel-head">
         <h2>CV vs GitHub</h2>
