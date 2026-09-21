@@ -13,6 +13,7 @@ import ats
 import db
 import extract
 import github_client
+import self_learner
 
 CACHE_HOURS = 12
 
@@ -59,6 +60,14 @@ def run(cid):
         username = ex.get("github_username")
 
     ats_result = ats.score_cv(ex, role_focus=db.get_setting("role_focus", ""))
+    initial_sl_result = self_learner.calculate_self_learner_score(
+        ex,
+        gh=None,
+        heur=None,
+        cv_repo_links=ex.get("cv_repo_links", []),
+        education_tenure=ex.get("education_tenure"),
+        cv_project_count=ex.get("cv_project_count"),
+    )
 
     db.update(
         cid,
@@ -72,6 +81,8 @@ def run(cid):
         github_username=username,
         ats_score=ats_result["total"],
         ats_json=json.dumps(ats_result),
+        self_learner_score=initial_sl_result["total"],
+        self_learner_json=json.dumps(initial_sl_result),
     )
     if len(ex["text"]) < 80:
         if not db.get(cid):
@@ -173,6 +184,15 @@ def run(cid):
     elif not gh or not gh.get("found"):
         verdict, match_score = "not_found", None
 
+    self_learner_result = self_learner.calculate_self_learner_score(
+        ex,
+        gh=gh,
+        heur=heur,
+        cv_repo_links=ex.get("cv_repo_links", []),
+        education_tenure=ex.get("education_tenure"),
+        cv_project_count=ex.get("cv_project_count"),
+    )
+
     db.update(
         cid,
         analysis_json=json.dumps(result),
@@ -181,6 +201,8 @@ def run(cid):
         match_verdict=verdict,
         ats_score=ats_result["total"],
         ats_json=json.dumps(ats_result),
+        self_learner_score=self_learner_result["total"],
+        self_learner_json=json.dumps(self_learner_result),
         summary=result.get("summary"),
         name=c.get("name") or result.get("name") or ex.get("name"),
         proc_state="done",

@@ -52,6 +52,7 @@
     const num = (v) => (v === null || v === undefined ? -1 : v);
     const sorters = {
       passion: (a, b) => num(b.passion) - num(a.passion) || num(b.match) - num(a.match),
+      self_learner: (a, b) => num(b.self_learner_score) - num(a.self_learner_score) || num(b.passion) - num(a.passion),
       ats: (a, b) => num(b.ats_score) - num(a.ats_score) || num(b.passion) - num(a.passion),
       match: (a, b) => num(b.match) - num(a.match) || num(b.passion) - num(a.passion),
       name: (a, b) => a.name.localeCompare(b.name),
@@ -89,6 +90,12 @@
     const grade = r.ats_grade || (r.ats_score >= 80 ? (r.ats_score >= 90 ? "A" : "B") : (r.ats_score >= 65 ? "C" : (r.ats_score >= 50 ? "D" : "F")));
     const tone = grade === "A" || grade === "B" ? "go" : (grade === "C" || grade === "D" ? "hold" : "stop");
     return `<div class="score"><b>${r.ats_score}</b><span class="badge badge-${tone}">${grade}</span></div>`;
+  }
+
+  function selfLearnerCell(r) {
+    if (r.self_learner_score === null || r.self_learner_score === undefined) return `<span class="muted">–</span>`;
+    const tone = r.self_learner_badge_tone || (r.self_learner_score >= 70 ? "go" : (r.self_learner_score >= 50 ? "hold" : "stop"));
+    return `<div class="score"><b>${r.self_learner_score}</b><span class="badge badge-${tone}" title="${esc(r.self_learner_verdict || '')}">${r.self_learner_score >= 70 ? 'Self-Driven' : (r.self_learner_score >= 50 ? 'Guided' : 'Coursework')}</span></div>`;
   }
 
   function passionCell(r) {
@@ -132,15 +139,16 @@
 
     if (r.proc_state === "queued" || r.proc_state === "processing") {
       const msg = r.proc_state === "queued" ? "Waiting in the queue" : "Reading the CV and checking GitHub…";
-      return `<tr class="row pending" data-id="${r.id}">${head}${who}<td colspan="6" class="muted"><span class="spin"></span>${msg}</td></tr>`;
+      return `<tr class="row pending" data-id="${r.id}">${head}${who}<td colspan="7" class="muted"><span class="spin"></span>${msg}</td></tr>`;
     }
     if (r.proc_state === "error") {
-      return `<tr class="row failed" data-id="${r.id}">${head}${who}<td colspan="5" class="err">${esc(r.proc_error || "Analysis failed")}</td>
+      return `<tr class="row failed" data-id="${r.id}">${head}${who}<td colspan="6" class="err">${esc(r.proc_error || "Analysis failed")}</td>
         <td class="c-dec"><button class="btn btn-small" data-retry="1">Retry</button> <button class="btn btn-small btn-quiet" data-del="1">Remove</button></td></tr>`;
     }
     return `<tr class="row status-${r.status}" data-id="${r.id}">${head}${who}
       <td class="c-summary"><div class="clamp">${esc(r.summary)}</div></td>
       <td class="c-num">${atsCell(r)}</td>
+      <td class="c-num">${selfLearnerCell(r)}</td>
       <td class="c-num">${passionCell(r)}</td><td>${verdictCell(r)}</td><td>${githubCell(r)}</td>
       <td class="c-dec">${decisionCell(r)}</td></tr>`;
   }

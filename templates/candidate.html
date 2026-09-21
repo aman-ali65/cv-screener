@@ -40,6 +40,11 @@
           {% endfor %}
         </div>
         {% endif %}
+        {% if c.self_learner %}
+        <span class="badge badge-{{ c.self_learner.badge_tone }}" title="{{ c.self_learner.summary_headline }}">
+          {{ c.self_learner.verdict_label }} · {{ c.self_learner.total }}/100
+        </span>
+        {% endif %}
       </div>
       <p class="contact">
         {% if c.email %}<a href="mailto:{{ c.email }}">{{ c.email }}</a>{% endif %}
@@ -174,6 +179,116 @@
           {% endfor %}
         </div>
       </details>
+      {% endif %}
+    </section>
+    {% endif %}
+
+    {% set sl = c.self_learner %}
+    {% if sl %}
+    <section class="panel self-learner-panel">
+      <header class="panel-head">
+        <div>
+          <h2>Self-Learner vs. Tutorial Follower Scorecard</h2>
+          <p class="tiny muted" style="margin: 2px 0 0;">Autodidact index, independent problem-solving &amp; modern tech exploration</p>
+        </div>
+        <div>
+          <span class="badge badge-{{ sl.badge_tone }}">{{ sl.verdict_label }}</span>
+        </div>
+      </header>
+
+      <!-- Hero Score & Pillars Grid -->
+      <div class="ats-hero-row">
+        <div class="ats-gauge-box">
+          <div class="ats-total-score">
+            <span class="ats-big-num">{{ sl.total }}</span>
+            <span class="ats-max-num">/ 100</span>
+          </div>
+          <div class="tiny muted">{{ sl.summary_headline }}</div>
+        </div>
+
+        <!-- 4 Pillars Bars -->
+        <div class="ats-pillars-grid">
+          <div class="ats-pillar-card">
+            <div class="pillar-label-row">
+              <span class="pillar-name">1. Independent Initiative</span>
+              <span class="pillar-score"><strong>{{ sl.pillars.initiative.score }}</strong> / 35</span>
+            </div>
+            <div class="pillar-bar"><i class="pbar-fill pbar-go" style="width: {{ (sl.pillars.initiative.score / 35) * 100 }}%;"></i></div>
+          </div>
+
+          <div class="ats-pillar-card">
+            <div class="pillar-label-row">
+              <span class="pillar-name">2. Modern Tech Frontier</span>
+              <span class="pillar-score"><strong>{{ sl.pillars.tech_exploration.score }}</strong> / 30</span>
+            </div>
+            <div class="pillar-bar"><i class="pbar-fill pbar-go" style="width: {{ (sl.pillars.tech_exploration.score / 30) * 100 }}%;"></i></div>
+          </div>
+
+          <div class="ats-pillar-card">
+            <div class="pillar-label-row">
+              <span class="pillar-name">3. Iterative Craftsmanship</span>
+              <span class="pillar-score"><strong>{{ sl.pillars.craftsmanship.score }}</strong> / 35</span>
+            </div>
+            <div class="pillar-bar"><i class="pbar-fill pbar-go" style="width: {{ (sl.pillars.craftsmanship.score / 35) * 100 }}%;"></i></div>
+          </div>
+
+          <div class="ats-pillar-card">
+            <div class="pillar-label-row">
+              <span class="pillar-name">4. Tutorial Penalty</span>
+              <span class="pillar-score"><strong>-{{ sl.pillars.overreliance_penalty.deduction }}</strong> / 40</span>
+            </div>
+            <div class="pillar-bar"><i class="pbar-fill pbar-stop" style="width: {{ (sl.pillars.overreliance_penalty.deduction / 40) * 100 }}%;"></i></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Signal Badges Row -->
+      <div class="sl-signals-row" style="margin-top: 14px; display: flex; flex-wrap: wrap; gap: 6px;">
+        {% for proj in sl.detected_signals.original_projects %}
+          <span class="chip" title="Original Problem Project">🚀 {{ proj }}</span>
+        {% endfor %}
+        {% for live in sl.detected_signals.live_deployments %}
+          <span class="chip chip-live" title="Live Deployment">🌐 {{ live }}</span>
+        {% endfor %}
+        {% for tech in sl.detected_signals.advanced_modern_stack %}
+          <span class="chip chip-tech" title="Modern Stack Exploration">⚡ {{ tech }}</span>
+        {% endfor %}
+        {% for tut in sl.detected_signals.tutorial_clones %}
+          <span class="chip chip-tut" style="background:#fef2f2; color:#b91c1c; border-color: #fecaca;" title="Tutorial Clone Detected">⚠️ {{ tut }}</span>
+        {% endfor %}
+        {% for cw in sl.detected_signals.coursework_indicators %}
+          <span class="chip chip-cw" style="background:#fef2f2; color:#b91c1c; border-color: #fecaca;" title="Coursework / Lab Dump Detected">📚 {{ cw }}</span>
+        {% endfor %}
+        {% for cert in sl.detected_signals.certificates_in_cv %}
+          <span class="chip chip-cert" title="Course Certificate in CV">📜 {{ cert }}</span>
+        {% endfor %}
+      </div>
+
+      <!-- Actionable Strengths and Watch-Outs -->
+      {% if sl.strengths or sl.red_flags %}
+      <div class="ats-insights-grid" style="margin-top: 16px;">
+        {% if sl.strengths %}
+        <div class="ats-insight-col">
+          <h3>Self-Learner Strengths</h3>
+          <ul class="plain">
+            {% for strg in sl.strengths %}
+              <li><span class="mark ok">✓</span><span>{{ strg }}</span></li>
+            {% endfor %}
+          </ul>
+        </div>
+        {% endif %}
+
+        {% if sl.red_flags %}
+        <div class="ats-insight-col">
+          <h3>Tutorial &amp; Coursework Watch-Outs</h3>
+          <ul class="plain">
+            {% for rf in sl.red_flags %}
+              <li><span class="mark bad">!</span><span>{{ rf }}</span></li>
+            {% endfor %}
+          </ul>
+        </div>
+        {% endif %}
+      </div>
       {% endif %}
     </section>
     {% endif %}

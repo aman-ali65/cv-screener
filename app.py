@@ -19,6 +19,7 @@ import ats  # noqa: E402
 import db  # noqa: E402
 import github_client  # noqa: E402
 import pipeline  # noqa: E402
+import self_learner  # noqa: E402
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 300 * 1024 * 1024
@@ -93,6 +94,13 @@ def _light(c):
         ats_score = ats_data.get("total")
     ats_grade = ats_data.get("grade")
 
+    sl_data = db.loads(c.get("self_learner_json")) or {}
+    sl_score = c.get("self_learner_score")
+    if sl_score is None and sl_data:
+        sl_score = sl_data.get("total")
+    sl_badge_tone = sl_data.get("badge_tone")
+    sl_verdict = sl_data.get("verdict_label")
+
     return {
         "id": c["id"],
         "name": c["name"] or c["filename"],
@@ -108,6 +116,10 @@ def _light(c):
         "verdict": c["match_verdict"],
         "ats_score": ats_score,
         "ats_grade": ats_grade,
+        "self_learner_score": sl_score,
+        "self_learner_badge_tone": sl_badge_tone,
+        "self_learner_verdict": sl_verdict,
+        "self_learner": sl_data if sl_data else None,
         "status": c["status"],
         "suggested": an.get("suggested_status"),
         "proc_state": c["proc_state"],
@@ -199,6 +211,25 @@ def _detail(c):
             "other_links": db.loads(c.get("links_json"), []),
         }, role_focus=db.get_setting("role_focus", ""))
 
+    sl_data = db.loads(c.get("self_learner_json"))
+    if not sl_data:
+        sl_data = self_learner.calculate_self_learner_score(
+            {
+                "text": c.get("cv_text") or "",
+                "name": c.get("name"),
+                "email": c.get("email"),
+                "phone": c.get("phone"),
+                "linkedin_url": c.get("linkedin_url"),
+                "github_username": c.get("github_username"),
+                "other_links": db.loads(c.get("links_json"), []),
+                "cv_repo_links": db.loads(c.get("cv_repo_links_json"), []),
+            },
+            gh=gh,
+            heur=heur,
+            cv_repo_links=db.loads(c.get("cv_repo_links_json"), []),
+            education_tenure=None,
+        )
+
     return {
         **_light(c),
         "ledger": _ledger(heur, gh),
@@ -206,6 +237,8 @@ def _detail(c):
         "notes": c["notes"] or "",
         "analysis": db.loads(c["analysis_json"]),
         "ats": ats_data,
+        "self_learner": sl_data,
+        "self_learner_score": sl_data.get("total") if sl_data else c.get("self_learner_score"),
         "github": gh,
         "heur": heur,
         "deep_audit": deep_audit,

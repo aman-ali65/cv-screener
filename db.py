@@ -41,6 +41,8 @@ CREATE TABLE IF NOT EXISTS candidates (
   proc_error TEXT,
   ats_score INTEGER DEFAULT NULL,
   ats_json TEXT DEFAULT NULL,
+  self_learner_score INTEGER DEFAULT NULL,
+  self_learner_json TEXT DEFAULT NULL,
   created_at TEXT,
   updated_at TEXT
 );
@@ -60,6 +62,7 @@ COLUMNS = {
     "heuristics_json", "analysis_json", "passion_score", "match_score",
     "match_verdict", "summary", "status", "notes", "linkedin_checked",
     "proc_state", "proc_error", "ats_score", "ats_json",
+    "self_learner_score", "self_learner_json",
 }
 
 
@@ -80,13 +83,22 @@ def init():
     os.makedirs(CV_DIR, exist_ok=True)
     with connect() as c:
         c.executescript(SCHEMA)
-        for col, col_type in (("ats_score", "INTEGER"), ("ats_json", "TEXT")):
+        for col, col_type in (
+            ("ats_score", "INTEGER"),
+            ("ats_json", "TEXT"),
+            ("self_learner_score", "INTEGER"),
+            ("self_learner_json", "TEXT"),
+        ):
             try:
                 c.execute(f"ALTER TABLE candidates ADD COLUMN {col} {col_type}")
             except sqlite3.OperationalError:
                 pass
         try:
             c.execute("CREATE INDEX IF NOT EXISTS idx_candidates_ats_score ON candidates(ats_score)")
+        except sqlite3.OperationalError:
+            pass
+        try:
+            c.execute("CREATE INDEX IF NOT EXISTS idx_candidates_self_learner ON candidates(self_learner_score)")
         except sqlite3.OperationalError:
             pass
 
@@ -245,6 +257,15 @@ def get_analytics_summary() -> dict:
     }
     ats_scores = []
 
+    self_learner_buckets = {
+        "85-100": 0,
+        "70-84": 0,
+        "50-69": 0,
+        "30-49": 0,
+        "0-29": 0,
+    }
+    self_learner_scores = []
+
     skill_counter = Counter()
 
     anomalies = {
@@ -269,7 +290,7 @@ def get_analytics_summary() -> dict:
 
     with connect() as c:
         rows = c.execute(
-            """SELECT id, status, proc_state, passion_score, match_score, ats_score,
+            """SELECT id, status, proc_state, passion_score, match_score, ats_score, self_learner_score,
                       match_verdict, github_username, cv_text, heuristics_json, analysis_json
                FROM candidates ORDER BY id"""
         ).fetchall()
@@ -345,6 +366,24 @@ def get_analytics_summary() -> dict:
                     ats_buckets["50-64"] += 1
                 else:
                     ats_buckets["0-49"] += 1
+            except (ValueError, TypeError):
+                pass
+
+        sl_s = r["self_learner_score"]
+        if sl_s is not None:
+            try:
+                sl_val = int(sl_s)
+                self_learner_scores.append(sl_val)
+                if sl_val >= 85:
+                    self_learner_buckets["85-100"] += 1
+                elif sl_val >= 70:
+                    self_learner_buckets["70-84"] += 1
+                elif sl_val >= 50:
+                    self_learner_buckets["50-69"] += 1
+                elif sl_val >= 30:
+                    self_learner_buckets["30-49"] += 1
+                else:
+                    self_learner_buckets["0-29"] += 1
             except (ValueError, TypeError):
                 pass
 
@@ -441,15 +480,20 @@ def get_analytics_summary() -> dict:
             "passion_score": passion_buckets,
             "match_score": match_buckets,
             "ats_score": ats_buckets,
+            "self_learner_score": self_learner_buckets,
         },
         "score_histogram": {
             "passion_score": passion_buckets,
             "match_score": match_buckets,
             "ats_score": ats_buckets,
+            "self_learner_score": self_learner_buckets,
         },
         "ats_distribution": ats_buckets,
         "ats_score": ats_buckets,
         "avg_ats_score": round(sum(ats_scores) / len(ats_scores), 1) if ats_scores else None,
+        "self_learner_distribution": self_learner_buckets,
+        "self_learner_score": self_learner_buckets,
+        "avg_self_learner_score": round(sum(self_learner_scores) / len(self_learner_scores), 1) if self_learner_scores else None,
         "top_skills": top_skills,
         "skills": top_skills,
         "anomalies": {
