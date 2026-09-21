@@ -73,6 +73,9 @@ def boot():
 def _light(c):
     gh = db.loads(c["github_json"])
     an = db.loads(c["analysis_json"]) or {}
+    heur = db.loads(c["heuristics_json"]) or {}
+    archetypes = heur.get("archetypes") or []
+    portfolio_breakdown = heur.get("portfolio_breakdown") or {}
     gh_small = None
     if gh and gh.get("found"):
         m = gh.get("metrics") or {}
@@ -104,6 +107,8 @@ def _light(c):
         "red_flags": len(an.get("red_flags") or []),
         "gh": gh_small,
         "has_notes": bool((c["notes"] or "").strip()),
+        "archetypes": archetypes,
+        "portfolio_breakdown": portfolio_breakdown,
     }
 
 

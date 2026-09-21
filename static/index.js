@@ -6,6 +6,7 @@
     q: "",
     verdict: "",
     minPassion: 0,
+    archetype: "",
     sort: "passion",
     selected: new Set(),
   };
@@ -38,6 +39,10 @@
       } else if (state.tab !== "all" && r.status !== state.tab) return false;
       if (state.verdict && r.verdict !== state.verdict) return false;
       if (state.minPassion && (r.passion ?? -1) < state.minPassion) return false;
+      if (state.archetype) {
+        const archIds = (r.archetypes || []).map((a) => a.id);
+        if (!archIds.includes(state.archetype)) return false;
+      }
       if (q) {
         const hay = [r.name, r.email, r.github_username, r.summary, ...(r.skills || [])].join(" ").toLowerCase();
         if (!hay.includes(q)) return false;
@@ -110,7 +115,11 @@
     const checked = state.selected.has(r.id) ? "checked" : "";
     const head = `<td class="c-check"><input type="checkbox" class="pick" ${checked} aria-label="Select ${esc(r.name)}"></td>`;
     const chips = (r.skills || []).map((s) => `<span class="chip">${esc(s)}</span>`).join("");
+    const archBadges = (r.archetypes || [])
+      .map((a) => `<span class="badge badge-archetype-${esc(a.tone)}">${esc(a.label)}</span>`)
+      .join(" ");
     const who = `<td><a class="name" href="/candidate/${r.id}">${esc(r.name)}</a>
+        ${archBadges ? `<div class="row-archetypes">${archBadges}</div>` : ""}
         <div class="tiny muted">${esc(r.email || r.filename)}</div><div class="chips">${chips}</div></td>`;
 
     if (r.proc_state === "queued" || r.proc_state === "processing") {
@@ -181,6 +190,8 @@
   $("#q").addEventListener("input", (e) => { state.q = e.target.value; render(); });
   $("#f-verdict").addEventListener("change", (e) => { state.verdict = e.target.value; render(); });
   $("#f-passion").addEventListener("change", (e) => { state.minPassion = Number(e.target.value); render(); });
+  const fArch = $("#f-archetype");
+  if (fArch) fArch.addEventListener("change", (e) => { state.archetype = e.target.value; render(); });
   $("#sort").addEventListener("change", (e) => { state.sort = e.target.value; render(); });
 
   $("#check-all").addEventListener("change", (e) => {

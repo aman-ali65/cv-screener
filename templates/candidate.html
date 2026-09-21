@@ -29,7 +29,18 @@
 <div class="detail">
   <div class="detail-main">
     <header class="who">
-      <h1>{{ c.name }}</h1>
+      <div class="who-title-row">
+        <h1>{{ c.name }}</h1>
+        {% if c.archetypes %}
+        <div class="archetype-badges-header">
+          {% for arch in c.archetypes %}
+            <span class="badge badge-archetype-{{ arch.tone }}" title="{{ arch.evidence|join('; ') }}">
+              {{ arch.label }}
+            </span>
+          {% endfor %}
+        </div>
+        {% endif %}
+      </div>
       <p class="contact">
         {% if c.email %}<a href="mailto:{{ c.email }}">{{ c.email }}</a>{% endif %}
         {% if c.phone %}<span>{{ c.phone }}</span>{% endif %}
@@ -98,6 +109,120 @@
         <p class="tiny muted">Missing evidence isn't proof a claim is false. The work may be private or hosted elsewhere.</p>
       {% endif %}
     </section>
+
+    {% set pb = c.portfolio_breakdown %}
+    {% if (pb and pb.total_repos > 0) or c.archetypes %}
+    <section class="panel portfolio-intelligence-panel">
+      <header class="panel-head">
+        <h2>Portfolio Intelligence &amp; Archetypes</h2>
+        {% if pb and pb.quality_score is not none %}
+          <div class="quality-score-badge">
+            <span class="stat-label">Quality Score</span>
+            <span class="badge {% if pb.quality_score >= 70 %}badge-go{% elif pb.quality_score >= 40 %}badge-cobalt{% else %}badge-stop{% endif %}">
+              {{ pb.quality_score }}/100
+            </span>
+          </div>
+        {% endif %}
+      </header>
+
+      {% if c.archetypes %}
+      <!-- Developer Archetype Evidence Cards -->
+      <div class="archetype-cards-section">
+        <h3>Candidate Archetype Profiles</h3>
+        <div class="archetype-cards-grid">
+          {% for arch in c.archetypes %}
+          <div class="archetype-card archetype-card-{{ arch.tone }}">
+            <div class="archetype-card-head">
+              <span class="badge badge-archetype-{{ arch.tone }}">{{ arch.label }}</span>
+              <span class="tiny muted">{{ arch.confidence|capitalize }} confidence</span>
+            </div>
+            <ul class="archetype-evidence-list">
+              {% for ev in arch.evidence %}
+                <li>{{ ev }}</li>
+              {% endfor %}
+            </ul>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+
+      {% if pb and pb.total_repos > 0 %}
+      <!-- Repository Composition Bar -->
+      <div class="portfolio-breakdown-section">
+        <h3>Repository Composition ({{ pb.total_repos }} total)</h3>
+        <div class="portfolio-bar">
+          <i class="seg-original" style="width: {{ pb.originality_pct }}%;" title="Originals: {{ pb.original_repos }} ({{ pb.originality_pct }}%)"></i>
+          <i class="seg-fork" style="width: {{ ((pb.forked_repos / pb.total_repos) * 100)|round(1) }}%;" title="Forks: {{ pb.forked_repos }}"></i>
+          <i class="seg-empty" style="width: {{ ((pb.empty_repos / pb.total_repos) * 100)|round(1) }}%;" title="Empty / Stubs: {{ pb.empty_repos }}"></i>
+        </div>
+        <div class="portfolio-bar-legend">
+          <span><i class="legend-dot dot-original"></i> Originals: <strong>{{ pb.original_repos }}</strong> ({{ pb.originality_pct }}%)</span>
+          <span><i class="legend-dot dot-fork"></i> Forks: <strong>{{ pb.forked_repos }}</strong></span>
+          <span><i class="legend-dot dot-empty"></i> Empty/Stubs: <strong>{{ pb.empty_repos }}</strong></span>
+        </div>
+      </div>
+
+      <!-- Language Distribution -->
+      {% if pb.languages %}
+      <div class="language-distribution-section">
+        <h3>Language Distribution</h3>
+        <div class="lang-bar">
+          {% for l in pb.languages %}
+            <i class="lang-seg lang-{{ l.family|lower|replace('/', '-')|replace(' ', '-') }}" style="width: {{ l.percent }}%;" title="{{ l.language }}: {{ l.percent }}% ({{ l.count }} repos)"></i>
+          {% endfor %}
+        </div>
+        <div class="lang-chips">
+          {% for l in pb.languages %}
+            <span class="chip chip-lang">
+              <strong>{{ l.language }}</strong> {{ l.percent }}% <span class="tiny muted">({{ l.count }})</span>
+            </span>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+
+      <!-- 4-Tier Repository Quality Scorecard -->
+      <div class="repo-tiers-section">
+        <h3>4-Tier Repository Quality Breakdown</h3>
+        <div class="tier-cards-grid">
+          <div class="tier-card tier-1">
+            <div class="tier-num">T1</div>
+            <div class="tier-info">
+              <div class="tier-title">Production &amp; High-Impact</div>
+              <div class="tier-count">{{ pb.tier_counts.t1 }} repo{{ 's' if pb.tier_counts.t1 != 1 else '' }}</div>
+              <p class="tiny muted">Live demos, substantial size, active commits, stars</p>
+            </div>
+          </div>
+          <div class="tier-card tier-2">
+            <div class="tier-num">T2</div>
+            <div class="tier-info">
+              <div class="tier-title">Substantial Apps</div>
+              <div class="tier-count">{{ pb.tier_counts.t2 }} repo{{ 's' if pb.tier_counts.t2 != 1 else '' }}</div>
+              <p class="tiny muted">Authentic originals with README &amp; code history</p>
+            </div>
+          </div>
+          <div class="tier-card tier-3">
+            <div class="tier-num">T3</div>
+            <div class="tier-info">
+              <div class="tier-title">Scripts &amp; Coursework</div>
+              <div class="tier-count">{{ pb.tier_counts.t3 }} repo{{ 's' if pb.tier_counts.t3 != 1 else '' }}</div>
+              <p class="tiny muted">Small experiments, single-commit dumps, exercises</p>
+            </div>
+          </div>
+          <div class="tier-card tier-4">
+            <div class="tier-num">T4</div>
+            <div class="tier-info">
+              <div class="tier-title">Forks &amp; Stubs</div>
+              <div class="tier-count">{{ pb.tier_counts.t4 }} repo{{ 's' if pb.tier_counts.t4 != 1 else '' }}</div>
+              <p class="tiny muted">Forks, 0 KB empty repos, 0-commit placeholders</p>
+            </div>
+          </div>
+        </div>
+      </div>
+      {% endif %}
+    </section>
+    {% endif %}
 
     {% set da = c.deep_audit %}
     {% if da and da.audited_repos %}
