@@ -75,13 +75,13 @@ def _light(c):
     an = db.loads(c["analysis_json"]) or {}
     gh_small = None
     if gh and gh.get("found"):
-        m = gh["metrics"]
+        m = gh.get("metrics") or {}
         gh_small = {
-            "original_repos": m["original_repos"],
-            "days_since_last_push": m["days_since_last_push"],
-            "active_days_90d": m["active_days_90d"],
-            "stars": m["stars_total"],
-            "langs": list(m["languages"])[:3],
+            "original_repos": m.get("original_repos", 0),
+            "days_since_last_push": m.get("days_since_last_push"),
+            "active_days_90d": m.get("active_days_90d", 0),
+            "stars": m.get("stars_total", 0),
+            "langs": list(m.get("languages", []))[:3],
         }
     return {
         "id": c["id"],
@@ -140,6 +140,39 @@ def _ledger(heur, gh):
 def _detail(c):
     gh = db.loads(c["github_json"])
     heur = db.loads(c["heuristics_json"])
+
+    gh_da = (gh.get("deep_audit") or {}) if (gh and isinstance(gh, dict)) else {}
+    heur_da = (heur.get("deep_audit") or {}) if (heur and isinstance(heur, dict)) else {}
+    if not isinstance(gh_da, dict):
+        gh_da = {}
+    if not isinstance(heur_da, dict):
+        heur_da = {}
+
+    audited_repos = gh_da.get("audited_repos") or heur_da.get("audited_repos") or []
+    matched_projects = heur_da.get("matched_projects") or []
+    manifest_verified_skills = heur_da.get("manifest_verified_skills") or []
+
+    overall_authorship = gh_da.get("overall_authorship_percent")
+    if overall_authorship is None:
+        overall_authorship = heur_da.get("overall_authorship_percent", 0.0)
+    total_commits = gh_da.get("total_commits_analyzed", 0)
+    candidate_commits = gh_da.get("total_candidate_commits", 0)
+    verified_skills = gh_da.get("verified_manifest_skills") or []
+    iteration_level = gh_da.get("iteration_level") or heur_da.get("iteration_level") or "none"
+    anomalies = gh_da.get("anomalies") or []
+
+    deep_audit = {
+        "audited_repos": audited_repos,
+        "matched_projects": matched_projects,
+        "manifest_verified_skills": manifest_verified_skills,
+        "overall_authorship_percent": overall_authorship or 0.0,
+        "total_commits_analyzed": total_commits,
+        "total_candidate_commits": candidate_commits,
+        "verified_manifest_skills": verified_skills,
+        "iteration_level": iteration_level,
+        "anomalies": anomalies,
+    }
+
     return {
         **_light(c),
         "ledger": _ledger(heur, gh),
@@ -148,6 +181,7 @@ def _detail(c):
         "analysis": db.loads(c["analysis_json"]),
         "github": gh,
         "heur": heur,
+        "deep_audit": deep_audit,
         "other_links": db.loads(c["links_json"], []),
         "cv_repo_links": db.loads(c["cv_repo_links_json"], []),
         "cv_text": c["cv_text"] or "",

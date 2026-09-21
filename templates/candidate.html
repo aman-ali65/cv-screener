@@ -99,6 +99,137 @@
       {% endif %}
     </section>
 
+    {% set da = c.deep_audit %}
+    {% if da and da.audited_repos %}
+    <section class="panel deep-audit-panel">
+      <header class="panel-head">
+        <h2>Deep Project &amp; Repository Audit</h2>
+        <span class="badge {% if da.overall_authorship_percent >= 70 %}badge-go{% elif da.overall_authorship_percent >= 35 %}badge-quiet{% else %}badge-stop{% endif %}">
+          {{ da.overall_authorship_percent }}% Candidate Authorship
+        </span>
+      </header>
+
+      <!-- Authorship Integrity Scorecard -->
+      <div class="audit-scorecard">
+        <div class="scorecard-stat">
+          <span class="stat-num">{{ da.overall_authorship_percent }}%</span>
+          <span class="stat-label">Candidate Commits ({{ da.total_candidate_commits }} of {{ da.total_commits_analyzed }})</span>
+        </div>
+        <div class="scorecard-stat">
+          <span class="stat-num">
+            {% if da.iteration_level == 'high' %}
+              <span class="badge badge-go">High Iteration</span>
+            {% elif da.iteration_level == 'moderate' %}
+              <span class="badge badge-quiet">Steady Iteration</span>
+            {% elif da.iteration_level == 'single_burst' %}
+              <span class="badge badge-stop">Single Burst / Dump</span>
+            {% else %}
+              <span class="badge badge-quiet">{{ da.iteration_level|capitalize }}</span>
+            {% endif %}
+          </span>
+          <span class="stat-label">Development Cadence</span>
+        </div>
+        <div class="scorecard-stat">
+          <span class="stat-num">{{ da.audited_repos|length }}</span>
+          <span class="stat-label">Repositories Audited</span>
+        </div>
+      </div>
+
+      <!-- Manifest Proof Chips -->
+      {% if da.manifest_verified_skills or da.verified_manifest_skills %}
+      <div class="manifest-proof-section">
+        <h3>Verified Tech Stack (Manifest Proof)</h3>
+        <p class="tiny muted">Dependencies extracted directly from <code>requirements.txt</code>, <code>package.json</code>, <code>pyproject.toml</code>, etc.</p>
+        <div class="manifest-chips">
+          {% for s in da.manifest_verified_skills %}
+            <span class="chip chip-verified" title="Matched from CV claim: {{ s.matched_packages|join(', ') }}">✓ {{ s.skill }}</span>
+          {% endfor %}
+          {% for pkg in da.verified_manifest_skills %}
+            {% if pkg not in (da.manifest_verified_skills|map(attribute='matched_packages')|list|sum(start=[])) %}
+              <span class="chip">{{ pkg }}</span>
+            {% endif %}
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+
+      <!-- Audited Repositories Table -->
+      <div class="table-wrap">
+        <table class="repos audit-table">
+          <thead>
+            <tr>
+              <th>Repository &amp; Matched Project</th>
+              <th>Status</th>
+              <th>Authorship &amp; Commits</th>
+              <th>Commit Span</th>
+              <th>Manifest Tech</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for r in da.audited_repos %}
+            <tr>
+              <td>
+                <strong><a href="{{ r.url }}" target="_blank" rel="noopener">{{ r.name }}</a></strong>
+                {% if r.is_fork %}<span class="badge badge-quiet">fork</span>{% endif %}
+                {% for mp in da.matched_projects %}
+                  {% if mp.repo_name == r.name %}
+                    <div class="tiny" style="color: var(--accent); margin-top: 2px;">⚡ Matched CV Project: <em>{{ mp.cv_project }}</em></div>
+                  {% endif %}
+                {% endfor %}
+                {% if r.heuristic_notes %}
+                  <div class="tiny muted" style="margin-top: 3px;">{{ r.heuristic_notes }}</div>
+                {% endif %}
+              </td>
+              <td>
+                {% if r.heuristic_status == 'authentic_original' %}
+                  <span class="badge badge-go">Authentic</span>
+                {% elif r.heuristic_status == 'single_commit_dump' %}
+                  <span class="badge badge-stop">Code Dump</span>
+                {% elif r.heuristic_status == 'zero_candidate_commits' or r.heuristic_status == 'zero_commits' %}
+                  <span class="badge badge-stop">Zero Commits</span>
+                {% elif r.heuristic_status == 'collaborator_repo' %}
+                  <span class="badge badge-quiet">Collaborator</span>
+                {% elif r.heuristic_status == 'boilerplate_template' %}
+                  <span class="badge badge-quiet">Template</span>
+                {% else %}
+                  <span class="badge badge-quiet">{{ r.heuristic_status|replace('_', ' ')|capitalize }}</span>
+                {% endif %}
+              </td>
+              <td>
+                <strong>{{ r.candidate_authorship_pct }}%</strong>
+                <span class="tiny muted">({{ r.candidate_commits }}/{{ r.total_commits }})</span>
+              </td>
+              <td class="tiny muted">
+                {% if r.commit_span_days > 0 %}
+                  {{ r.commit_span_days }} days
+                {% elif r.total_commits == 1 %}
+                  Single day
+                {% else %}
+                  –
+                {% endif %}
+              </td>
+              <td>
+                {% if r.dependencies %}
+                  <div class="manifest-chips-sm">
+                    {% for dep in r.dependencies[:5] %}
+                      <span class="chip-sm">{{ dep }}</span>
+                    {% endfor %}
+                    {% if r.dependencies|length > 5 %}
+                      <span class="tiny muted">+{{ r.dependencies|length - 5 }} more</span>
+                    {% endif %}
+                  </div>
+                {% else %}
+                  <span class="tiny muted">No manifest</span>
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+    {% endif %}
+
     {% if a %}
     <section class="panel">
       <header class="panel-head">

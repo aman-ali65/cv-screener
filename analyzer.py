@@ -5,6 +5,7 @@
 2. analyze(): one Gemini call that reads the CV + GitHub evidence and returns a structured record
    (summary, passion score, CV-vs-GitHub verdict, red flags, interview questions).
 """
+import difflib
 import json
 import os
 import re
@@ -123,6 +124,133 @@ def _is_ai_related(text):
     if not text:
         return False
     return bool(AI_REGEX.search(str(text)))
+
+
+GENERIC_PROJECT_TITLES = {
+    "project 1", "project 2", "project 3", "project 4", "project", "my project",
+    "fyp", "final year project", "final project", "capstone", "capstone project",
+    "assignment", "assignment 1", "assignment 2", "assignment 3",
+    "coursework", "portfolio", "test", "demo", "lab", "lab 1", "homework",
+    "semester project", "term project", "mini project", "web app", "website",
+}
+
+PROJECT_FILLER_WORDS = {
+    "app", "application", "project", "system", "website", "platform",
+    "web", "service", "tool", "v1", "v2", "v3", "backend", "frontend",
+    "api", "client", "server", "demo",
+}
+
+
+def is_generic_project_title(title: str) -> bool:
+    """Check if project title is a generic placeholder (e.g. 'Project 1', 'FYP') that should not match repos."""
+    if not title or not isinstance(title, str):
+        return True
+    cleaned = re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()
+    if not cleaned or cleaned in GENERIC_PROJECT_TITLES:
+        return True
+    tokens = [t for t in cleaned.split() if t not in PROJECT_FILLER_WORDS and not t.isdigit()]
+    if not tokens:
+        return True
+    return False
+
+
+def match_project_to_repo(project_title: str, repo_name: str) -> bool:
+    """Fuzzy match a CV project title to a GitHub repository name using token overlap, substring, and difflib."""
+    if is_generic_project_title(project_title):
+        return False
+    if not repo_name or not isinstance(repo_name, str):
+        return False
+
+    p_clean = re.sub(r"[^a-z0-9]+", " ", project_title.lower()).strip()
+    r_clean = re.sub(r"[^a-z0-9]+", " ", repo_name.lower()).strip()
+
+    p_norm = re.sub(r"[^a-z0-9]", "", project_title.lower())
+    r_norm = re.sub(r"[^a-z0-9]", "", repo_name.lower())
+
+    if p_norm == r_norm:
+        return True
+
+    p_tokens = [t for t in p_clean.split() if t not in PROJECT_FILLER_WORDS and len(t) >= 1]
+    r_tokens = [t for t in r_clean.split() if t not in PROJECT_FILLER_WORDS and len(t) >= 1]
+
+    # Meaningful normalized project root (e.g. e + commerce -> ecommerce)
+    p_core = "".join(p_tokens)
+    r_core = "".join(r_tokens)
+
+    if len(p_core) >= 4 and p_core in r_norm:
+        return True
+    if len(r_core) >= 4 and r_core in p_norm:
+        return True
+
+    # Substring check
+    if len(p_norm) >= 4 and p_norm in r_norm:
+        return True
+    if len(r_norm) >= 4 and r_norm in p_norm:
+        return True
+
+    # Token overlap
+    overlap = set(p_tokens) & set(r_tokens)
+    if overlap:
+        if any(len(tok) >= 4 for tok in overlap):
+            return True
+        if len(overlap) >= 2:
+            return True
+
+    # Difflib SequenceMatcher
+    ratio = difflib.SequenceMatcher(None, p_clean, r_clean).ratio()
+    if ratio >= 0.65:
+        return True
+
+    return False
+
+
+MANIFEST_SKILL_MAP = {
+    "fastapi": ["fastapi"],
+    "react": ["react", "react-dom", "@types/react"],
+    "scikit-learn": ["scikit-learn", "sklearn"],
+    "pytorch": ["torch", "pytorch", "torchvision"],
+    "faiss": ["faiss-cpu", "faiss-gpu", "faiss"],
+    "nestjs": ["@nestjs/core", "nestjs"],
+    "django": ["django"],
+    "flask": ["flask"],
+    "express": ["express"],
+    "next.js": ["next"],
+    "vue": ["vue"],
+    "angular": ["@angular/core", "angular"],
+    "tailwind": ["tailwindcss"],
+    "pandas": ["pandas"],
+    "numpy": ["numpy"],
+    "celery": ["celery"],
+    "redis": ["redis"],
+    "docker": ["docker"],
+    "graphql": ["graphql", "apollo-server", "@apollo/client"],
+    "prisma": ["@prisma/client", "prisma"],
+}
+
+
+def verify_skills_against_manifests(claimed_skills_or_text, manifest_deps):
+    """Verify candidate's claimed skills directly against dependencies in repo manifests."""
+    if not manifest_deps:
+        return []
+    manifest_deps_set = {str(d).lower().strip() for d in manifest_deps}
+    verified = []
+
+    target_str = ""
+    if isinstance(claimed_skills_or_text, (list, tuple, set)):
+        target_str = " ".join(str(s) for s in claimed_skills_or_text).lower()
+    elif isinstance(claimed_skills_or_text, str):
+        target_str = claimed_skills_or_text.lower()
+
+    for skill, pkgs in MANIFEST_SKILL_MAP.items():
+        pattern = r"\b" + re.escape(skill).replace(r"\.", r"\.?") + r"\b"
+        if re.search(pattern, target_str):
+            matched_pkgs = [p for p in pkgs if p.lower() in manifest_deps_set]
+            if matched_pkgs:
+                verified.append({
+                    "skill": skill.capitalize() if "." not in skill else skill,
+                    "matched_packages": matched_pkgs,
+                })
+    return verified
 
 
 def cross_check(
@@ -285,6 +413,13 @@ def cross_check(
             "unbacked_ai_claims": unbacked_ai_claims,
             "claims_ai": claims_ai,
         },
+        "deep_audit": {
+            "audited_repos": [],
+            "matched_projects": [],
+            "manifest_verified_skills": [],
+            "overall_authorship_percent": 0.0,
+            "iteration_level": "none",
+        },
         "red_flags": red_flags,
     }
 
@@ -323,6 +458,74 @@ def cross_check(
     if gh_email and cv_email:
         out["email_match"] = gh_email.lower() == cv_email.lower()
 
+    # ----------------------------------------------------------------
+    # Deep Repository Audit Integration & Deterministic Red Flags
+    # ----------------------------------------------------------------
+    deep_audit = actual_gh.get("deep_audit", {}) if isinstance(actual_gh, dict) else {}
+    audited_repos = deep_audit.get("audited_repos", []) if isinstance(deep_audit, dict) else []
+
+    all_manifest_deps = deep_audit.get("verified_manifest_skills", [])
+    if not all_manifest_deps and audited_repos:
+        s_deps = set()
+        for r in audited_repos:
+            s_deps.update(r.get("dependencies", []))
+        all_manifest_deps = sorted(list(s_deps))
+
+    manifest_verified_skills = verify_skills_against_manifests(cv_skills or cv_text, all_manifest_deps)
+
+    # Fuzzy match CV project titles to repositories
+    matched_projects = []
+    candidate_project_titles = []
+    for p in cv_proj_list:
+        if isinstance(p, dict):
+            t = p.get("title") or p.get("name") or ""
+            if t:
+                candidate_project_titles.append(t)
+        elif isinstance(p, str) and p.strip():
+            candidate_project_titles.append(p.strip())
+
+    for p_title in candidate_project_titles:
+        matched_repo = None
+        for ar in audited_repos:
+            if match_project_to_repo(p_title, ar.get("name", "")):
+                matched_repo = ar
+                break
+        if not matched_repo and isinstance(actual_gh, dict):
+            for r in actual_gh.get("repos", []):
+                if match_project_to_repo(p_title, r.get("name", "")):
+                    matched_repo = r
+                    break
+        if matched_repo:
+            matched_projects.append({
+                "cv_project": p_title,
+                "repo_name": matched_repo.get("name"),
+                "repo": matched_repo,
+            })
+
+    # Deterministic anomaly red flags for single-commit dumps and zero commits
+    for ar in audited_repos:
+        repo_name = ar.get("name", "")
+        h_status = ar.get("heuristic_status")
+        tot = ar.get("total_commits", 0)
+        cand = ar.get("candidate_commits", 0)
+
+        if h_status == "single_commit_dump":
+            flag = f"Code Dump Detected: Repository '{repo_name}' is a single-commit code dump with no incremental development history."
+            if flag not in red_flags:
+                red_flags.append(flag)
+        elif h_status == "zero_candidate_commits" or (tot > 0 and cand == 0):
+            flag = f"Zero Authorship Anomaly: Candidate authored 0 of {tot} commits in repository '{repo_name}'."
+            if flag not in red_flags:
+                red_flags.append(flag)
+
+    out["deep_audit"] = {
+        "audited_repos": audited_repos,
+        "matched_projects": matched_projects,
+        "manifest_verified_skills": manifest_verified_skills,
+        "overall_authorship_percent": deep_audit.get("overall_authorship_percent", 0.0),
+        "iteration_level": deep_audit.get("iteration_level", "none"),
+    }
+
     return out
 
 
@@ -337,6 +540,11 @@ CRITICAL ACADEMIC TENURE & PORTFOLIO SCRUTINY:
 - Compare the candidate's university tenure against their practical project volume. For example, if a candidate has spent 3 to 4 years in university (e.g. 2022-2026, 7th/8th semester or final-year senior) but only lists 1-2 projects across their entire academic tenure, treat this as a major red flag and project scarcity deficit. Question why they built so little over 4 years of computer science / software education.
 - AI/ML Claim Scrutiny: If a student or senior candidate claims AI, Machine Learning, Deep Learning, or NLP, but has only built 1-2 basic/toy projects and has no open-source AI code or GitHub repositories, aggressively challenge this claim. Do not give an unbacked passion score: cap passion score at 4/10 or below.
 - Targeted Interview Questions: When a senior/final-year candidate has sparse projects (<= 2 projects) or unbacked AI claims, generate at least 2 hard-hitting, probing interview questions directly addressing this gap (e.g. asking why they have only 2 projects over 4 years of university, what they did during the other semesters, or testing the concrete implementation depth of their claimed AI knowledge).
+
+CRITICAL DEEP REPOSITORY & REPO AUDIT SCRUTINY:
+- Commit History Scrutiny: Scrutinize the deep repository audit. Heavily penalize 1-commit code dumps and repositories where all files were committed simultaneously without iterative commit history. Authenticity requires incremental commits over days or weeks.
+- Zero-Authorship Repositories: If a candidate claims a repository or project but has 0 commits authored by themselves, treat this as a major red flag (authorship misrepresentation or passive group member).
+- Manifest Verification: When claimed skills match real manifest dependencies (package.json, requirements.txt, pyproject.toml, go.mod, Cargo.toml), reward high confidence. When claims are absent from manifests and commit history, note the lack of evidence.
 
 Passion score (0-10) means sustained, self-driven interest in building things, judged from evidence:
 0-2 no evidence of building anything beyond coursework listings; 3-4 a little activity, mostly tutorial-style or forks, or senior students with sparse projects (1-2 projects over 3-4 years); 5-6 some real original projects or steady activity; 7-8 several original projects with READMEs/demos and activity spread over months; 9-10 exceptional depth, shipped work, or meaningful contributions.
@@ -451,10 +659,32 @@ def analyze(cv_text, gh, heuristics, username, role_focus="", education_tenure=N
         "anomalies": anomalies,
     }, ensure_ascii=False, indent=2)
 
+    # Format deep repository audit block
+    deep_audit = (gh.get("deep_audit") if isinstance(gh, dict) else None) or (heuristics.get("deep_audit") if isinstance(heuristics, dict) else None)
+    if deep_audit and deep_audit.get("audited_repos"):
+        da_lines = [
+            f"Overall Candidate Authorship: {deep_audit.get('overall_authorship_percent', 0)}% ({deep_audit.get('total_candidate_commits', 0)} candidate commits out of {deep_audit.get('total_commits_analyzed', 0)} total commits analyzed)",
+            f"Iteration Level: {deep_audit.get('iteration_level', 'unknown')}",
+        ]
+        if deep_audit.get("verified_manifest_skills"):
+            da_lines.append(f"Manifest Verified Packages: {', '.join(str(s) for s in deep_audit['verified_manifest_skills'][:20])}")
+        for r in deep_audit.get("audited_repos", [])[:8]:
+            da_lines.append(
+                f"- Repo '{r.get('name')}': status={r.get('heuristic_status')}, "
+                f"authorship={r.get('candidate_commits', 0)}/{r.get('total_commits', 0)} ({r.get('candidate_authorship_pct', 0)}%), "
+                f"commit_span={r.get('commit_span_days', 0)} days, "
+                f"manifest_deps={', '.join(r.get('dependencies', [])[:8]) or 'none'}, "
+                f"notes='{r.get('heuristic_notes', '')}'"
+            )
+        deep_audit_block = "\n".join(da_lines)
+    else:
+        deep_audit_block = "No deep repository audit data available."
+
     user_msg = (
         f"<role_focus>\n{_escape_xml(focus)}\n</role_focus>\n\n"
         f"<cv_text>\n{_escape_xml(cv_text[:CV_CHARS])}\n</cv_text>\n\n"
         f"<academic_standing_and_anomalies>\n{_escape_xml(academic_block)}\n</academic_standing_and_anomalies>\n\n"
+        f"<deep_repository_audit>\n{_escape_xml(deep_audit_block)}\n</deep_repository_audit>\n\n"
         f"<github_data>\n{_escape_xml(gh_block)}\n</github_data>\n\n"
         f"<automatic_checks>\n{json.dumps(heuristics, ensure_ascii=False)}\n</automatic_checks>"
     )

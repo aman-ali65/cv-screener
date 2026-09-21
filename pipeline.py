@@ -90,7 +90,16 @@ def run(cid):
             gh = cached
         else:
             try:
-                gh = github_client.fetch(username)
+                repo_links = ex.get("cv_repo_links") or []
+                if repo_links:
+                    gh = github_client.fetch(
+                        username,
+                        cv_repo_links=repo_links,
+                        cv_name=ex.get("name") or c.get("name") or "",
+                        cv_email=ex.get("email") or c.get("email") or "",
+                    )
+                else:
+                    gh = github_client.fetch(username)
             except github_client.GitHubError as e:
                 if not db.get(cid):
                     return
